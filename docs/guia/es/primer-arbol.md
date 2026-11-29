@@ -8,7 +8,7 @@ Vas a abrir un ejemplo, cambiar un número y leer el resultado.
 ![Portada](../img/inicio.png)
 
 3. En **Árbol de decisión**, pulsa **Abrir ejemplo**.
-4. Estás en el árbol. El cuadrado es una decisión, el círculo un azar y el triángulo un desenlace (la leyenda está abajo). Haz clic en un nodo para agregar una rama, cambiar el tipo o editar la etiqueta. Arrastra para mover un nodo con su subárbol. **Auto-acomodar** ordena el árbol y **Curvas** / **Ángulos** cambia las líneas.
+4. Estás en el árbol. El cuadrado es una decisión, el círculo un azar y el triángulo un desenlace (la leyenda está abajo). Haz clic en un nodo para agregar una rama, cambiar el tipo o editar la etiqueta. Arrastra para mover un nodo con su subárbol. **Auto-acomodar** ordena el árbol y **Curvas** / **Ángulos** cambia las líneas. **Roll back (calcular valores esperados)** muestra en cada nodo el costo esperado, el efecto esperado y, en los desenlaces, la probabilidad acumulada. **Ver cálculo** explica la suma ponderada.
 
 ![Árbol](../img/arbol.png)
 

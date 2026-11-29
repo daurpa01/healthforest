@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import type { GraphStyle, PayoffMap, TreeNode } from '../engine/types'
-import { formatMoney } from '../format'
+import type { RollbackView } from '../engine/display'
+import { formatIcer, formatMoney, formatNum } from '../format'
 import type { Lang } from '../format'
 import { t } from '../i18n'
 import { NODE_RADIUS, edgePath, edgePoint, layoutTree, type Layout } from '../model/layout'
@@ -20,6 +21,7 @@ export function TreeCanvas({
   onEdit,
   onOpenView,
   onGraph,
+  rollback,
   lang,
   symbol,
   decimals,
@@ -37,6 +39,7 @@ export function TreeCanvas({
   onEdit: (next: TreeNode) => void
   onOpenView: (view: 'markov' | 'psa') => void
   onGraph: (patch: Partial<GraphStyle>) => void
+  rollback: RollbackView | null
   lang: Lang
   symbol: string
   decimals: number
@@ -48,6 +51,8 @@ export function TreeCanvas({
   const nodeDrag = useRef<{ id: string; sx: number; sy: number; moved: boolean } | null>(null)
   const [moving, setMoving] = useState<{ id: string; dx: number; dy: number } | null>(null)
   const [menu, setMenu] = useState<{ id: string; x: number; y: number; add: boolean } | null>(null)
+  const [showRoll, setShowRoll] = useState(false)
+  const [calcId, setCalcId] = useState<string | null>(null)
   const [hover, setHover] = useState<string | null>(null)
   const base = useMemo(() => layoutTree(tree, graph, collapsed), [tree, graph, collapsed])
   const layout = useMemo(() => (moving ? layoutTree(tree, graph, collapsed, moving) : base), [tree, graph, collapsed, moving, base])
@@ -163,6 +168,7 @@ export function TreeCanvas({
       onPointerDown={(event) => {
         if ((event.target as Element).closest('[data-hit], .node-menu')) return
         setMenu(null)
+        setCalcId(null)
         pan.current = { px: event.clientX, py: event.clientY, x: cam.x, y: cam.y }
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
@@ -187,12 +193,15 @@ export function TreeCanvas({
           {edgeStyle === 'curve' ? t(lang, 'edgeCurve') : t(lang, 'edgeOrtho')}
         </button>
         <button className={`btn btn-tiny${graph.snap ? ' on' : ''}`} onClick={() => onGraph({ snap: !graph.snap })}>{t(lang, 'snapGrid')}</button>
+        <button className={`btn btn-tiny${showRoll ? ' on' : ''}`} onClick={() => { setShowRoll((value) => !value); setCalcId(null) }}>Roll back (calcular valores esperados)</button>
       </div>
       {!menu && !selectedNode && <div className="empty-hint">{t(lang, 'emptyTreeHint')}</div>}
       <svg id="tree-svg" className="tree-svg" viewBox={`0 0 ${size.w} ${size.h}`} width={size.w} height={size.h}>
         <g transform={`translate(${cam.x} ${cam.y}) scale(${cam.k})`}>
           {layout.edges.map((edge) => {
-            const chosen = optimal.has(edge.id)
+            const info = showRoll ? rollback?.branches[edge.id] : undefined
+            const chosen = Boolean(info?.optimal || (!showRoll && optimal.has(edge.id)))
+            const faded = Boolean(showRoll && edge.parentType === 'decision' && info && !info.optimal)
             const path = edgePath(edgeStyle, edge.x1, edge.y1, edge.x2, edge.y2)
             const mid = edgePoint(edgeStyle, edge.x1, edge.y1, edge.x2, edge.y2)
             const selected = selectedBranch === edge.id
@@ -200,12 +209,21 @@ export function TreeCanvas({
             return (
               <g key={edge.id}>
                 {chosen && <path d={path} fill="none" stroke={graph.colors.optimal} strokeWidth="5" opacity="0.22" />}
-                <path d={path} fill="none" stroke={chosen ? graph.colors.optimal : graph.colors.line} strokeWidth={chosen ? 1.8 : 1.25} />
+                <path d={path} fill="none" stroke={info?.dominated ? '#8d3b2c' : chosen ? graph.colors.optimal : graph.colors.line} strokeWidth={chosen ? 1.8 : 1.25} strokeDasharray={faded ? '5 4' : undefined} opacity={faded ? 0.75 : 1} />
                 <path d={path} fill="none" stroke="transparent" strokeWidth="14" data-hit="1" style={{ cursor: 'pointer' }} onClick={() => onSelectBranch(edge.id, edgeParent(layout, edge))} />
                 {graph.show.probability && edge.parentType === 'chance' && (
                   <text x={mid.x} y={mid.y - 4} textAnchor="middle" fontSize={graph.fontSize - 2} fontFamily={graph.fontFamily} fill={selected ? graph.colors.optimal : graph.colors.text}>
                     {edge.branch.probability}
                   </text>
+                )}
+                {showRoll && info?.optimal && (
+                  <text x={mid.x} y={mid.y - 16} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.optimal}>Rama óptima</text>
+                )}
+                {showRoll && info?.dominated && (
+                  <text x={mid.x} y={mid.y - 16} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill="#8d3b2c">Dominada</text>
+                )}
+                {showRoll && info?.icer != null && (
+                  <text x={mid.x} y={mid.y + (sameName ? 14 : 26)} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.text}>RCEI {formatIcer(info.icer, symbol, decimals, lang)}</text>
                 )}
                 {graph.show.nodeNames && edge.branch.label && !sameName && (
                   <text x={mid.x} y={mid.y + 12} textAnchor="middle" fontSize={graph.fontSize - 1} fontFamily={graph.fontFamily} fill={graph.colors.muted}>
@@ -222,7 +240,7 @@ export function TreeCanvas({
               graph={graph}
               selected={selectedNode === item.node.id}
               collapsed={collapsed.has(item.node.id)}
-              pay={nodePayoffs[item.node.id]}
+              pay={showRoll ? undefined : nodePayoffs[item.node.id]}
               hover={hover === item.node.id}
               lang={lang}
               symbol={symbol}
@@ -251,9 +269,53 @@ export function TreeCanvas({
               }}
             />
           ))}
+          {showRoll && rollback && layout.nodes.map((item) => {
+            const calc = rollback.nodes[item.node.id]
+            if (!calc) return null
+            return (
+              <g key={`${item.node.id}-roll`} data-hit="1" onPointerDown={(event) => event.stopPropagation()}>
+                <text x={item.x + 22} y={item.y - 6} fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.text}>Costo esperado {formatMoney(calc.cost, symbol, decimals, lang)}</text>
+                <text x={item.x + 22} y={item.y + 8} fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.text}>Efecto esperado {formatNum(calc.effect, decimals, lang)}</text>
+                {calc.terminal && (
+                  <text x={item.x + 22} y={item.y + 22} fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.muted}>Probabilidad acumulada {formatNum(calc.pathProbability, 2, lang)}</text>
+                )}
+                {calc.decision && (
+                  <text x={item.x + 22} y={item.y + 22} fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.optimal}>RCEI {formatIcer(calc.icer, symbol, decimals, lang)}</text>
+                )}
+                {calc.sumWarning && (
+                  <text x={item.x + 22} y={item.y + 36} fontSize="11" fontFamily={graph.fontFamily} fill="#8d3b2c">Las probabilidades no suman 1</text>
+                )}
+                <text
+                  x={item.x + 22}
+                  y={item.y + (calc.sumWarning ? 50 : 36)}
+                  fontSize="11"
+                  fontFamily={graph.fontFamily}
+                  fill={graph.colors.optimal}
+                  style={{ cursor: 'pointer' }}
+                  onClick={(event) => { event.stopPropagation(); setCalcId(item.node.id) }}
+                >
+                  Ver cálculo
+                </text>
+              </g>
+            )
+          })}
         </g>
       </svg>
       <Minimap layout={layout} cam={cam} host={host.current} edgeStyle={edgeStyle} onJump={(x, y) => setCam((current) => ({ ...current, x, y }))} />
+      {showRoll && calcId && rollback?.nodes[calcId] && (
+        <div className="node-menu calc-panel" onPointerDown={(event) => event.stopPropagation()}>
+          <strong>Ver cálculo</strong>
+          {rollback.nodes[calcId].steps.map((step, index) => (
+            <p key={`${step.label}-${index}`} className="menu-note">
+              {step.probability == null
+                ? `${step.label}: ${formatMoney(step.cost, symbol, decimals, lang)} · ${formatNum(step.effect, decimals, lang)}${step.optimal ? ' · Rama óptima' : ''}${step.dominated ? ' · Dominada' : ''}${step.icer != null ? ` · RCEI ${formatIcer(step.icer, symbol, decimals, lang)}` : ''}`
+                : `${step.label}: ${formatNum(step.probability, 2, lang)} × ${formatMoney(step.cost, symbol, decimals, lang)} = ${formatMoney(step.probability * step.cost, symbol, decimals, lang)} · efecto ${formatNum(step.probability * step.effect, decimals, lang)}`}
+            </p>
+          ))}
+          <p className="menu-note">Costo esperado {formatMoney(rollback.nodes[calcId].cost, symbol, decimals, lang)} · Efecto esperado {formatNum(rollback.nodes[calcId].effect, decimals, lang)}</p>
+          {rollback.nodes[calcId].sumWarning && <p className="menu-note warn">Las probabilidades no suman 1</p>}
+        </div>
+      )}
       {menu && menuNode && (
         <NodeMenu
           node={menuNode}

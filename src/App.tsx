@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { rollbackView } from './engine/display'
 import { importTrex } from './engine/trex'
 import { normalizeModel } from './model/defaults'
 import { readTree, writeTree } from './model/treeops'
@@ -165,6 +166,7 @@ function Shell() {
                       preferences: { ...model.preferences, graph: { ...model.preferences.graph, ...patch } },
                     }))
                   }
+                  rollback={app.focus.kind === 'main' && app.analysis.ok ? rollbackView(app.model, app.analysis.roll, app.analysis.cea) : null}
                 />
               </div>
               <aside className="side right"><div className="scroll"><Inspector /></div></aside>
