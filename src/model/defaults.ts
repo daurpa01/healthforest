@@ -12,6 +12,8 @@ export function themeGraph(theme: GraphTheme): GraphStyle {
     rankSpacing: 210,
     nodeSpacing: 92,
     alignTerminals: true,
+    edgeStyle: 'curve' as const,
+    snap: false,
     show: { probability: true, payoffs: true, expectedValue: true, variables: false, nodeNames: true },
   }
   if (theme === 'dark') {
@@ -20,9 +22,9 @@ export function themeGraph(theme: GraphTheme): GraphStyle {
       fontFamily: '"Source Sans 3", "Segoe UI", sans-serif',
       colors: {
         decision: '#2f9e72',
-        chance: '#7eb0e0',
-        terminal: '#e3a07a',
-        markov: '#a9b6e6',
+        chance: '#e07a72',
+        terminal: '#7eb0e0',
+        markov: '#b0a4e6',
         logic: '#d2b0d8',
         clone: '#8fd0b8',
         background: '#121816',
@@ -58,10 +60,10 @@ export function themeGraph(theme: GraphTheme): GraphStyle {
     ...shared,
     fontFamily: '"Source Sans 3", "Segoe UI", sans-serif',
     colors: {
-      decision: '#1f6b4c',
-      chance: '#1e4d7b',
-      terminal: '#a33b24',
-      markov: '#3c4f8a',
+        decision: '#1f7a4d',
+        chance: '#c4473a',
+        terminal: '#1e4d7b',
+        markov: '#5c4d96',
       logic: '#6d4c7d',
       clone: '#3f6f62',
       background: '#f3eee4',

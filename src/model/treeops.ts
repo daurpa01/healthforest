@@ -1,5 +1,5 @@
 import type { Branch, HealthModel, TreeNode } from '../engine/types'
-import { freshId, makeNode, pay } from './defaults'
+import { defaultMarkov, freshId, makeNode, pay } from './defaults'
 
 export type Focus = { kind: 'main' } | { kind: 'transition'; nodeId: string; stateId: string }
 
@@ -184,6 +184,53 @@ function defaultChildName(type: TreeNode['type']): string {
     default:
       return 'Resultado'
   }
+}
+
+export function setNodeType(tree: TreeNode, id: string, type: TreeNode['type']): TreeNode {
+  return mapNode(tree, id, (node) => {
+    const next: TreeNode = { ...node, type }
+    if (type === 'markov' && !node.markov) next.markov = defaultMarkov()
+    if (type === 'terminal') next.branches = []
+    return next
+  })
+}
+
+export function clearLayout(tree: TreeNode): TreeNode {
+  const { x: _x, y: _y, ...rest } = tree
+  return { ...rest, branches: tree.branches.map((branch) => ({ ...branch, child: clearLayout(branch.child) })) }
+}
+
+export function moveSubtree(
+  tree: TreeNode,
+  id: string,
+  dx: number,
+  dy: number,
+  current: ReadonlyMap<string, { x: number; y: number }>,
+): TreeNode {
+  const visit = (node: TreeNode, shifting: boolean): TreeNode => {
+    const on = shifting || node.id === id
+    const pos = current.get(node.id)
+    const placed = on && pos ? { ...node, x: pos.x + dx, y: pos.y + dy } : node
+    let changed = placed !== node
+    const branches = node.branches.map((branch) => {
+      const child = visit(branch.child, on)
+      if (child === branch.child) return branch
+      changed = true
+      return { ...branch, child }
+    })
+    if (!changed) return node
+    return { ...placed, branches }
+  }
+  return visit(tree, false)
+}
+
+export function incoming(tree: TreeNode, nodeId: string): { parentId: string; branch: Branch } | undefined {
+  for (const branch of tree.branches) {
+    if (branch.child.id === nodeId) return { parentId: tree.id, branch }
+    const nested = incoming(branch.child, nodeId)
+    if (nested) return nested
+  }
+  return undefined
 }
 
 export function listMasters(tree: TreeNode, acc: TreeNode[] = []): TreeNode[] {

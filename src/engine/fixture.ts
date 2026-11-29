@@ -50,6 +50,8 @@ const graph: GraphStyle = {
   rankSpacing: 180,
   nodeSpacing: 84,
   alignTerminals: true,
+  edgeStyle: 'curve',
+  snap: false,
   show: { probability: true, payoffs: true, expectedValue: true, variables: false, nodeNames: true },
   colors: {
     decision: '#1f6b4c',

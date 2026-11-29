@@ -8,7 +8,7 @@ You will open an example, change one number and read the result.
 ![Welcome](../img/inicio.png)
 
 3. On **Decision tree**, click **Open example**.
-4. You are on the tree. A green square is a decision, a circle is a chance and a point is an outcome.
+4. You are on the tree. A square is a decision, a circle is a chance and a triangle is an outcome. Click a node to add a branch or change its type. Drag moves a node with its subtree. **Auto-arrange** tidies the tree.
 
 ![Tree](../img/arbol.png)
 

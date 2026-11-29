@@ -1,25 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Branch, GraphStyle, PayoffMap, TreeNode } from '../engine/types'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import type { GraphStyle, PayoffMap, TreeNode } from '../engine/types'
 import { formatMoney } from '../format'
 import type { Lang } from '../format'
 import { t } from '../i18n'
-
-interface Edge {
-  id: string
-  branch: Branch
-  parentType: TreeNode['type']
-  x1: number
-  y1: number
-  x2: number
-  y2: number
-}
-
-interface Placed {
-  node: TreeNode
-  x: number
-  y: number
-  leaf: boolean
-}
+import { NODE_RADIUS, edgePath, edgePoint, layoutTree, type Layout } from '../model/layout'
+import { addBranch, clearLayout, findNode, incoming, moveSubtree, removeBranch, setNodeType, updateBranch, updateNode } from '../model/treeops'
 
 export function TreeCanvas({
   tree,
@@ -32,6 +17,9 @@ export function TreeCanvas({
   onSelectNode,
   onSelectBranch,
   onToggle,
+  onEdit,
+  onOpenView,
+  onGraph,
   lang,
   symbol,
   decimals,
@@ -46,6 +34,9 @@ export function TreeCanvas({
   onSelectNode: (id: string) => void
   onSelectBranch: (branchId: string, parentId: string) => void
   onToggle: (id: string) => void
+  onEdit: (next: TreeNode) => void
+  onOpenView: (view: 'markov' | 'psa') => void
+  onGraph: (patch: Partial<GraphStyle>) => void
   lang: Lang
   symbol: string
   decimals: number
@@ -53,21 +44,39 @@ export function TreeCanvas({
   const host = useRef<HTMLDivElement>(null)
   const [cam, setCam] = useState({ x: 48, y: 48, k: 1 })
   const [size, setSize] = useState({ w: 1100, h: 720 })
-  const drag = useRef<{ px: number; py: number; x: number; y: number } | null>(null)
-  const layout = useMemo(() => place(tree, graph, collapsed), [tree, graph, collapsed])
+  const pan = useRef<{ px: number; py: number; x: number; y: number } | null>(null)
+  const nodeDrag = useRef<{ id: string; sx: number; sy: number; moved: boolean } | null>(null)
+  const [moving, setMoving] = useState<{ id: string; dx: number; dy: number } | null>(null)
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; add: boolean } | null>(null)
+  const [hover, setHover] = useState<string | null>(null)
+  const base = useMemo(() => layoutTree(tree, graph, collapsed), [tree, graph, collapsed])
+  const layout = useMemo(() => (moving ? layoutTree(tree, graph, collapsed, moving) : base), [tree, graph, collapsed, moving, base])
+  const shape = useMemo(() => signature(tree), [tree])
+  const edgeStyle = graph.edgeStyle === 'orthogonal' ? 'orthogonal' : 'curve'
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => fit())
     return () => window.cancelAnimationFrame(frame)
-    // Fit when the tree structure changes, not on every camera update.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tree.id, layout.width, layout.height])
+  }, [shape])
+
+  function zoomBy(factor: number) {
+    const rect = host.current?.getBoundingClientRect()
+    const px = (rect?.width ?? size.w) / 2
+    const py = (rect?.height ?? size.h) / 2
+    setCam((current) => {
+      const next = Math.min(2.6, Math.max(0.25, current.k * factor))
+      const wx = (px - current.x) / current.k
+      const wy = (py - current.y) / current.k
+      return { k: next, x: px - wx * next, y: py - wy * next }
+    })
+  }
 
   function fit() {
     const rect = host.current?.getBoundingClientRect()
     if (!rect || rect.width < 80 || rect.height < 80) return
-    const k = Math.min((rect.width - 80) / layout.width, (rect.height - 80) / layout.height, 1.25)
-    setCam({ k: Math.max(0.35, k), x: (rect.width - layout.width * k) / 2, y: (rect.height - layout.height * k) / 2 })
+    const k = Math.min((rect.width - 120) / layout.width, (rect.height - 100) / layout.height, 1.15)
+    setCam({ k: Math.max(0.28, k), x: (rect.width - layout.width * k) / 2, y: (rect.height - layout.height * k) / 2 })
   }
 
   useEffect(() => {
@@ -80,8 +89,9 @@ export function TreeCanvas({
       const rect = el.getBoundingClientRect()
       const px = event.clientX - rect.left
       const py = event.clientY - rect.top
+      const factor = event.ctrlKey ? Math.exp(-event.deltaY * 0.01) : event.deltaY < 0 ? 1.08 : 0.92
       setCam((current) => {
-        const next = Math.min(2.5, Math.max(0.28, current.k * (event.deltaY < 0 ? 1.08 : 0.92)))
+        const next = Math.min(2.6, Math.max(0.25, current.k * factor))
         const wx = (px - current.x) / current.k
         const wy = (py - current.y) / current.k
         return { k: next, x: px - wx * next, y: py - wy * next }
@@ -94,72 +104,111 @@ export function TreeCanvas({
     }
   }, [])
 
+  function openMenu(id: string, clientX: number, clientY: number, add = false) {
+    const rect = host.current?.getBoundingClientRect()
+    if (!rect) return
+    const height = add ? 220 : 420
+    let top = clientY - rect.top + 8
+    if (top + height > rect.height - 8) top = Math.max(8, clientY - rect.top - height)
+    setMenu({ id, x: Math.min(rect.width - 250, Math.max(8, clientX - rect.left + 12)), y: Math.max(8, top), add })
+  }
+
+  function beginNode(id: string, event: ReactPointerEvent) {
+    if (event.button !== 0) return
+    event.stopPropagation()
+    ;(event.currentTarget as Element).setPointerCapture(event.pointerId)
+    nodeDrag.current = { id, sx: event.clientX, sy: event.clientY, moved: false }
+  }
+
+  function moveNode(event: ReactPointerEvent) {
+    const current = nodeDrag.current
+    if (!current) return
+    let dx = (event.clientX - current.sx) / cam.k
+    let dy = (event.clientY - current.sy) / cam.k
+    if (Math.hypot(event.clientX - current.sx, event.clientY - current.sy) > 3) current.moved = true
+    if (!current.moved) return
+    if (graph.snap) {
+      const origin = base.nodes.find((item) => item.node.id === current.id)
+      if (origin) {
+        dx = Math.round((origin.x + dx) / 16) * 16 - origin.x
+        dy = Math.round((origin.y + dy) / 16) * 16 - origin.y
+      }
+    }
+    setMoving({ id: current.id, dx, dy })
+  }
+
+  function endNode(event: ReactPointerEvent) {
+    const current = nodeDrag.current
+    nodeDrag.current = null
+    if (!current) return
+    if (!current.moved) {
+      setMoving(null)
+      onSelectNode(current.id)
+      openMenu(current.id, event.clientX, event.clientY)
+      return
+    }
+    const dx = moving?.id === current.id ? moving.dx : 0
+    const dy = moving?.id === current.id ? moving.dy : 0
+    const at = new Map(base.nodes.map((item) => [item.node.id, { x: item.x, y: item.y }]))
+    setMoving(null)
+    onEdit(moveSubtree(tree, current.id, dx, dy, at))
+  }
+
   const pub = graph.theme === 'publication'
+  const menuNode = menu ? findNode(tree, menu.id) : undefined
   return (
     <div
       className="stage"
       ref={host}
       onPointerDown={(event) => {
-        if ((event.target as Element).closest('[data-hit]')) return
-        drag.current = { px: event.clientX, py: event.clientY, x: cam.x, y: cam.y }
+        if ((event.target as Element).closest('[data-hit], .node-menu')) return
+        setMenu(null)
+        pan.current = { px: event.clientX, py: event.clientY, x: cam.x, y: cam.y }
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
       onPointerMove={(event) => {
-        if (!drag.current) return
+        if (!pan.current) return
         setCam((current) => ({
           ...current,
-          x: drag.current!.x + event.clientX - drag.current!.px,
-          y: drag.current!.y + event.clientY - drag.current!.py,
+          x: pan.current!.x + event.clientX - pan.current!.px,
+          y: pan.current!.y + event.clientY - pan.current!.py,
         }))
       }}
       onPointerUp={() => {
-        drag.current = null
+        pan.current = null
       }}
     >
       <div className="canvas-tools">
-        <button className="btn btn-tiny" onClick={() => setCam((c) => ({ ...c, k: Math.min(2.5, c.k * 1.15) }))}>
-          {t(lang, 'zoomIn')}
+        <button className="btn btn-tiny" onClick={() => zoomBy(1.15)}>{t(lang, 'zoomIn')}</button>
+        <button className="btn btn-tiny" onClick={() => zoomBy(1 / 1.15)}>{t(lang, 'zoomOut')}</button>
+        <button className="btn btn-tiny" onClick={fit}>{t(lang, 'fit')}</button>
+        <button className="btn btn-tiny" onClick={() => onEdit(clearLayout(tree))}>{t(lang, 'autoLayout')}</button>
+        <button className="btn btn-tiny" onClick={() => onGraph({ edgeStyle: edgeStyle === 'curve' ? 'orthogonal' : 'curve' })}>
+          {edgeStyle === 'curve' ? t(lang, 'edgeCurve') : t(lang, 'edgeOrtho')}
         </button>
-        <button className="btn btn-tiny" onClick={() => setCam((c) => ({ ...c, k: Math.max(0.28, c.k / 1.15) }))}>
-          {t(lang, 'zoomOut')}
-        </button>
-        <button className="btn btn-tiny" onClick={fit}>
-          {t(lang, 'fit')}
-        </button>
+        <button className={`btn btn-tiny${graph.snap ? ' on' : ''}`} onClick={() => onGraph({ snap: !graph.snap })}>{t(lang, 'snapGrid')}</button>
       </div>
+      {!menu && !selectedNode && <div className="empty-hint">{t(lang, 'emptyTreeHint')}</div>}
       <svg id="tree-svg" className="tree-svg" viewBox={`0 0 ${size.w} ${size.h}`} width={size.w} height={size.h}>
-        <defs>
-          <filter id="node-shadow" x="-30%" y="-30%" width="160%" height="160%">
-            <feDropShadow dx="0" dy="1.2" stdDeviation="1.4" floodOpacity={pub ? 0 : 0.22} />
-          </filter>
-        </defs>
-        <rect width="100%" height="100%" fill={graph.colors.background} />
         <g transform={`translate(${cam.x} ${cam.y}) scale(${cam.k})`}>
           {layout.edges.map((edge) => {
             const chosen = optimal.has(edge.id)
-            const path = curve(edge.x1, edge.y1, edge.x2, edge.y2)
-            const mid = pointOn(edge.x1, edge.y1, edge.x2, edge.y2, 0.55)
+            const path = edgePath(edgeStyle, edge.x1, edge.y1, edge.x2, edge.y2)
+            const mid = edgePoint(edgeStyle, edge.x1, edge.y1, edge.x2, edge.y2)
             const selected = selectedBranch === edge.id
+            const sameName = edge.branch.label === edge.branch.child.name
             return (
               <g key={edge.id}>
-                {chosen && <path d={path} fill="none" stroke={graph.colors.optimal} strokeWidth={pub ? 7 : 9} opacity={pub ? 0.18 : 0.28} />}
-                <path
-                  d={path}
-                  fill="none"
-                  stroke={chosen ? graph.colors.optimal : graph.colors.line}
-                  strokeWidth={chosen ? 2.6 : 1.6}
-                />
-                <path d={path} fill="none" stroke="transparent" strokeWidth="16" data-hit="1" style={{ cursor: 'pointer' }} onClick={() => onSelectBranch(edge.id, edgeParent(layout, edge))} />
+                {chosen && <path d={path} fill="none" stroke={graph.colors.optimal} strokeWidth="5" opacity="0.22" />}
+                <path d={path} fill="none" stroke={chosen ? graph.colors.optimal : graph.colors.line} strokeWidth={chosen ? 1.8 : 1.25} />
+                <path d={path} fill="none" stroke="transparent" strokeWidth="14" data-hit="1" style={{ cursor: 'pointer' }} onClick={() => onSelectBranch(edge.id, edgeParent(layout, edge))} />
                 {graph.show.probability && edge.parentType === 'chance' && (
-                  <g>
-                    <rect x={mid.x - 28} y={mid.y - 12} width="56" height="20" rx="10" fill={graph.colors.background} stroke={selected ? graph.colors.optimal : graph.colors.line} />
-                    <text x={mid.x} y={mid.y + 3} textAnchor="middle" fontSize={graph.fontSize - 2} fontFamily={graph.fontFamily} fill={graph.colors.text}>
-                      {edge.branch.probability}
-                    </text>
-                  </g>
+                  <text x={mid.x} y={mid.y - 4} textAnchor="middle" fontSize={graph.fontSize - 2} fontFamily={graph.fontFamily} fill={selected ? graph.colors.optimal : graph.colors.text}>
+                    {edge.branch.probability}
+                  </text>
                 )}
-                {graph.show.nodeNames && edge.branch.label && (
-                  <text x={mid.x} y={mid.y - 16} textAnchor="middle" fontSize={graph.fontSize - 1} fontFamily={graph.fontFamily} fill={graph.colors.muted}>
+                {graph.show.nodeNames && edge.branch.label && !sameName && (
+                  <text x={mid.x} y={mid.y + 12} textAnchor="middle" fontSize={graph.fontSize - 1} fontFamily={graph.fontFamily} fill={graph.colors.muted}>
                     {edge.branch.label}
                   </text>
                 )}
@@ -174,24 +223,160 @@ export function TreeCanvas({
               selected={selectedNode === item.node.id}
               collapsed={collapsed.has(item.node.id)}
               pay={nodePayoffs[item.node.id]}
+              hover={hover === item.node.id}
               lang={lang}
               symbol={symbol}
               decimals={decimals}
-              onSelect={() => onSelectNode(item.node.id)}
+              pub={pub}
+              onHover={setHover}
               onToggle={() => onToggle(item.node.id)}
+              onPointerDown={(event) => beginNode(item.node.id, event)}
+              onPointerMove={moveNode}
+              onPointerUp={endNode}
+              onContext={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                onSelectNode(item.node.id)
+                openMenu(item.node.id, event.clientX, event.clientY)
+              }}
+              onAdd={(event) => {
+                event.stopPropagation()
+                onSelectNode(item.node.id)
+                openMenu(item.node.id, event.clientX, event.clientY, true)
+              }}
+              onMore={(event) => {
+                event.stopPropagation()
+                onSelectNode(item.node.id)
+                openMenu(item.node.id, event.clientX, event.clientY)
+              }}
             />
           ))}
         </g>
       </svg>
-      <Minimap layout={layout} cam={cam} host={host.current} onJump={(x, y) => setCam((current) => ({ ...current, x, y }))} />
+      <Minimap layout={layout} cam={cam} host={host.current} edgeStyle={edgeStyle} onJump={(x, y) => setCam((current) => ({ ...current, x, y }))} />
+      {menu && menuNode && (
+        <NodeMenu
+          node={menuNode}
+          tree={tree}
+          lang={lang}
+          x={menu.x}
+          y={menu.y}
+          ask={menu.add}
+          onEdit={onEdit}
+          onOpenView={onOpenView}
+          onClose={() => setMenu(null)}
+        />
+      )}
       <div className="legend">
-        <span><i style={{ background: graph.colors.decision }} />{t(lang, 'nodeDecision')}</span>
-        <span><i style={{ background: graph.colors.chance, borderRadius: 99 }} />{t(lang, 'nodeChance')}</span>
-        <span><i style={{ background: graph.colors.terminal }} />{t(lang, 'nodeTerminal')}</span>
-        <span><i style={{ background: graph.colors.markov, borderRadius: 4 }} />{t(lang, 'nodeMarkov')}</span>
+        <LegendShape kind="decision" color={graph.colors.decision} label={t(lang, 'nodeDecision')} />
+        <LegendShape kind="chance" color={graph.colors.chance} label={t(lang, 'nodeChance')} />
+        <LegendShape kind="terminal" color={graph.colors.terminal} label={t(lang, 'nodeTerminal')} />
+        <LegendShape kind="markov" color={graph.colors.markov} label={t(lang, 'nodeMarkov')} />
         <span><i style={{ background: graph.colors.optimal }} />{t(lang, 'optimal')}</span>
       </div>
     </div>
+  )
+}
+
+const INSERT = ['decision', 'chance', 'terminal', 'markov', 'micro'] as const
+
+function NodeMenu({
+  node,
+  tree,
+  lang,
+  x,
+  y,
+  ask,
+  onEdit,
+  onOpenView,
+  onClose,
+}: {
+  node: TreeNode
+  tree: TreeNode
+  lang: Lang
+  x: number
+  y: number
+  ask: boolean
+  onEdit: (next: TreeNode) => void
+  onOpenView: (view: 'markov' | 'psa') => void
+  onClose: () => void
+}) {
+  const [adding, setAdding] = useState(ask)
+  const link = incoming(tree, node.id)
+  const label = (type: (typeof INSERT)[number]) => {
+    if (type === 'micro') return t(lang, 'microNode')
+    if (type === 'decision') return t(lang, 'nodeDecision')
+    if (type === 'chance') return t(lang, 'nodeChance')
+    if (type === 'terminal') return t(lang, 'nodeTerminal')
+    return t(lang, 'nodeMarkov')
+  }
+  function apply(type: (typeof INSERT)[number]) {
+    if (type === 'micro') {
+      onEdit(setNodeType(tree, node.id, 'markov'))
+      onOpenView('psa')
+    } else if (type === 'markov') {
+      onEdit(setNodeType(tree, node.id, 'markov'))
+      onOpenView('markov')
+    } else {
+      onEdit(setNodeType(tree, node.id, type))
+    }
+    onClose()
+  }
+  function insert(type: (typeof INSERT)[number]) {
+    const kind = type === 'micro' ? 'markov' : type
+    onEdit(addBranch(tree, node.id, kind, label(type)))
+    if (type === 'markov') onOpenView('markov')
+    if (type === 'micro') onOpenView('psa')
+    onClose()
+  }
+  return (
+    <div className="node-menu" style={{ left: x, top: y }} data-hit="1" onPointerDown={(event) => event.stopPropagation()}>
+      <strong>{t(lang, 'nodeMenu')}</strong>
+      <button className="btn" onClick={() => setAdding((value) => !value)}>{t(lang, 'addBranch')}</button>
+      {adding && (
+        <div className="type-picker">
+          <span className="menu-label">{t(lang, 'addAsk')}</span>
+          {INSERT.map((type) => (
+            <button key={type} onClick={() => insert(type)}>{label(type)}</button>
+          ))}
+        </div>
+      )}
+      <div className="menu-label">{t(lang, 'changeType')}</div>
+      <div className="type-picker">
+        {INSERT.map((type) => (
+          <button key={type} className={node.type === type ? 'on' : ''} onClick={() => apply(type)}>{label(type)}</button>
+        ))}
+      </div>
+      <label className="field"><span>{t(lang, 'name')}</span><input value={node.name} onChange={(event) => onEdit(updateNode(tree, node.id, { name: event.target.value }))} /></label>
+      {link && (
+        <>
+          <label className="field"><span>{t(lang, 'branchLabel')}</span><input value={link.branch.label} onChange={(event) => onEdit(updateBranch(tree, link.branch.id, { label: event.target.value }))} /></label>
+          <label className="field"><span>{t(lang, 'probShort')}</span><input value={link.branch.probability} onChange={(event) => onEdit(updateBranch(tree, link.branch.id, { probability: event.target.value }))} /></label>
+        </>
+      )}
+      <label className="field"><span>{t(lang, 'cost')}</span><input value={node.payoffs.cost ?? '0'} onChange={(event) => onEdit(updateNode(tree, node.id, { payoffs: { ...node.payoffs, cost: event.target.value } }))} /></label>
+      <label className="field"><span>{t(lang, 'effect')}</span><input value={node.payoffs.effect ?? '0'} onChange={(event) => onEdit(updateNode(tree, node.id, { payoffs: { ...node.payoffs, effect: event.target.value } }))} /></label>
+      <button className="btn danger" disabled={!link} onClick={() => { if (link) onEdit(removeBranch(tree, link.branch.id)); onClose() }}>{t(lang, 'deleteNode')}</button>
+    </div>
+  )
+}
+
+function LegendShape({ kind, color, label }: { kind: string; color: string; label: string }) {
+  return (
+    <span className="legend-item">
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+        {kind === 'decision' && <rect x="3" y="3" width="10" height="10" fill="none" stroke={color} strokeWidth="1.4" />}
+        {kind === 'chance' && <circle cx="8" cy="8" r="5" fill="none" stroke={color} strokeWidth="1.4" />}
+        {kind === 'terminal' && <polygon points="3,4 3,12 13,8" fill="none" stroke={color} strokeWidth="1.4" />}
+        {kind === 'markov' && (
+          <>
+            <circle cx="8" cy="8" r="5.5" fill="none" stroke={color} strokeWidth="1.4" />
+            <text x="8" y="11" textAnchor="middle" fontSize="7" fill={color}>M</text>
+          </>
+        )}
+      </svg>
+      {label}
+    </span>
   )
 }
 
@@ -201,77 +386,98 @@ function NodeGlyph({
   selected,
   collapsed,
   pay,
+  hover,
   lang,
   symbol,
   decimals,
-  onSelect,
+  pub,
+  onHover,
   onToggle,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onContext,
+  onAdd,
+  onMore,
 }: {
-  item: Placed
+  item: { node: TreeNode; x: number; y: number }
   graph: GraphStyle
   selected: boolean
   collapsed: boolean
   pay?: PayoffMap
+  hover: boolean
   lang: Lang
   symbol: string
   decimals: number
-  onSelect: () => void
+  pub: boolean
+  onHover: (id: string | null) => void
   onToggle: () => void
+  onPointerDown: (event: ReactPointerEvent<SVGGElement>) => void
+  onPointerMove: (event: ReactPointerEvent<SVGGElement>) => void
+  onPointerUp: (event: ReactPointerEvent<SVGGElement>) => void
+  onContext: (event: ReactMouseEvent<SVGGElement>) => void
+  onAdd: (event: ReactMouseEvent<SVGGElement>) => void
+  onMore: (event: ReactMouseEvent<SVGGElement>) => void
 }) {
-  const pub = graph.theme === 'publication'
   const scale = graph.nodeScale
-  const s = 24 * scale
+  const s = NODE_RADIUS * scale
   const color = graph.colors[item.node.type]
-  const fill = pub ? graph.colors.background : color
-  const ink = pub ? graph.colors.text : '#fbfaf6'
-  const stroke = selected ? graph.colors.optimal : pub ? graph.colors.text : 'transparent'
+  const stroke = selected ? graph.colors.optimal : pub ? graph.colors.text : color
+  const ink = pub ? graph.colors.text : color
   const { x, y, node } = item
   return (
-    <g data-hit="1" style={{ cursor: 'pointer' }} onClick={onSelect} filter={pub ? undefined : 'url(#node-shadow)'}>
-      {node.type === 'decision' && <rect x={x - s} y={y - s} width={s * 2} height={s * 2} rx={8} fill={fill} stroke={stroke} strokeWidth={selected ? 3 : pub ? 1.6 : 0} />}
-      {node.type === 'chance' && <circle cx={x} cy={y} r={s} fill={fill} stroke={stroke} strokeWidth={selected ? 3 : pub ? 1.6 : 0} />}
+    <g
+      data-hit="1"
+      style={{ cursor: 'grab' }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onContextMenu={onContext}
+      onMouseEnter={() => onHover(node.id)}
+      onMouseLeave={() => onHover(null)}
+    >
+      {node.type === 'decision' && <rect x={x - s} y={y - s} width={s * 2} height={s * 2} fill={color} fillOpacity={pub ? 0 : 0.14} stroke={stroke} strokeWidth={selected ? 1.6 : 1.15} />}
+      {node.type === 'chance' && <circle cx={x} cy={y} r={s} fill={color} fillOpacity={pub ? 0 : 0.14} stroke={stroke} strokeWidth={selected ? 1.6 : 1.15} />}
       {node.type === 'terminal' && (
-        <polygon points={`${x - s},${y - s * 0.86} ${x - s},${y + s * 0.86} ${x + s * 1.05},${y}`} fill={fill} stroke={stroke} strokeWidth={selected ? 3 : pub ? 1.6 : 0} />
+        <polygon points={`${x - s},${y - s * 0.8} ${x - s},${y + s * 0.8} ${x + s},${y}`} fill={color} fillOpacity={pub ? 0 : 0.14} stroke={stroke} strokeWidth={selected ? 1.6 : 1.15} />
       )}
-      {node.type === 'markov' && <rect x={x - s * 1.05} y={y - s * 0.82} width={s * 2.1} height={s * 1.64} rx={s} fill={fill} stroke={stroke} strokeWidth={selected ? 3 : pub ? 1.6 : 0} />}
-      {node.type === 'logic' && (
-        <polygon points={`${x},${y - s} ${x + s},${y} ${x},${y + s} ${x - s},${y}`} fill={fill} stroke={stroke} strokeWidth={selected ? 3 : pub ? 1.6 : 0} />
+      {(node.type === 'markov' || node.type === 'logic' || node.type === 'clone') && (
+        <circle cx={x} cy={y} r={s} fill={color} fillOpacity={pub ? 0 : 0.14} stroke={stroke} strokeWidth={selected ? 1.6 : 1.15} strokeDasharray={node.type === 'clone' ? '3 2' : undefined} />
       )}
-      {node.type === 'clone' && <rect x={x - s} y={y - s * 0.75} width={s * 2} height={s * 1.5} rx={6} fill={fill} stroke={pub ? graph.colors.text : ink} strokeDasharray="4 3" strokeWidth="1.4" />}
-      <text x={x} y={y + 4} textAnchor="middle" fontSize={12 * scale} fontFamily={graph.fontFamily} fill={ink} fontWeight="700">
+      <text x={x} y={y + 3} textAnchor="middle" fontSize={9 * scale} fontFamily={graph.fontFamily} fill={ink} fontWeight="650">
         {glyph(node.type)}
       </text>
       {graph.show.nodeNames && (
-        <text x={x} y={y - s - 10} textAnchor="middle" fontSize={graph.fontSize} fontFamily={graph.fontFamily} fill={graph.colors.text} fontWeight="650">
+        <text x={x} y={y - s - 8} textAnchor="middle" fontSize={graph.fontSize} fontFamily={graph.fontFamily} fill={graph.colors.text} fontWeight="650">
           {node.name}
         </text>
       )}
       {graph.show.payoffs && node.type === 'terminal' && (
-        <text x={x + s + 10} y={y + 4} fontSize={graph.fontSize - 1} fontFamily={graph.fontFamily} fill={graph.colors.muted}>
+        <text x={x + s + 8} y={y + 4} fontSize={graph.fontSize - 1} fontFamily={graph.fontFamily} fill={graph.colors.muted}>
           {showFormula(node.payoffs.cost, symbol, decimals, lang)} · {showFormula(node.payoffs.effect, '', decimals, lang)}
         </text>
       )}
       {graph.show.expectedValue && pay && (
-        <text x={x} y={y + s + 18} textAnchor="middle" fontSize={graph.fontSize - 2} fontFamily={graph.fontFamily} fill={graph.colors.optimal}>
+        <text x={x} y={y + s + 14} textAnchor="middle" fontSize={graph.fontSize - 2} fontFamily={graph.fontFamily} fill={graph.colors.optimal}>
           {t(lang, 'ev')} {formatMoney(pay.cost ?? 0, symbol, decimals, lang)} · {formatFixed(pay.effect ?? 0, decimals)}
         </text>
       )}
-      {graph.show.variables && node.definitions?.length ? (
-        <text x={x} y={y + s + 34} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.muted}>
-          {node.definitions.map((def) => `${def.name}=${def.expression}`).join(', ')}
-        </text>
-      ) : null}
+      {hover && (
+        <g onPointerDown={(event) => event.stopPropagation()}>
+          <g onClick={onAdd}>
+            <circle cx={x - s - 12} cy={y - 8} r="7" fill={graph.colors.background} stroke={graph.colors.muted} strokeWidth="1" />
+            <text x={x - s - 12} y={y - 4} textAnchor="middle" fontSize="11" fill={graph.colors.text}>+</text>
+          </g>
+          <g onClick={onMore}>
+            <circle cx={x - s - 12} cy={y + 8} r="7" fill={graph.colors.background} stroke={graph.colors.muted} strokeWidth="1" />
+            <text x={x - s - 12} y={y + 12} textAnchor="middle" fontSize="11" fill={graph.colors.text}>⋯</text>
+          </g>
+        </g>
+      )}
       {node.branches.length > 0 && (
-        <g
-          onClick={(event) => {
-            event.stopPropagation()
-            onToggle()
-          }}
-        >
-          <circle cx={x + s + 12} cy={y} r="8" fill={graph.colors.background} stroke={graph.colors.line} />
-          <text x={x + s + 12} y={y + 4} textAnchor="middle" fontSize="12" fill={graph.colors.text}>
-            {collapsed ? '+' : '–'}
-          </text>
+        <g onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggle() }}>
+          <circle cx={x + s + 9} cy={y} r="6" fill={graph.colors.background} stroke={graph.colors.line} />
+          <text x={x + s + 9} y={y + 3} textAnchor="middle" fontSize="10" fill={graph.colors.text}>{collapsed ? '+' : '–'}</text>
         </g>
       )}
     </g>
@@ -282,11 +488,13 @@ function Minimap({
   layout,
   cam,
   host,
+  edgeStyle,
   onJump,
 }: {
   layout: Layout
   cam: { x: number; y: number; k: number }
   host: HTMLDivElement | null
+  edgeStyle: 'curve' | 'orthogonal'
   onJump: (x: number, y: number) => void
 }) {
   const scale = Math.min(160 / layout.width, 90 / layout.height)
@@ -295,134 +503,37 @@ function Minimap({
   const vw = host ? host.clientWidth / cam.k : 100
   const vh = host ? host.clientHeight / cam.k : 100
   return (
-    <svg
-      className="minimap"
-      viewBox={`0 0 ${layout.width} ${layout.height}`}
-      onClick={(event) => {
-        const rect = event.currentTarget.getBoundingClientRect()
-        const wx = ((event.clientX - rect.left) / rect.width) * layout.width
-        const wy = ((event.clientY - rect.top) / rect.height) * layout.height
-        if (!host) return
-        onJump(host.clientWidth / 2 - wx * cam.k, host.clientHeight / 2 - wy * cam.k)
-      }}
-    >
+    <svg className="minimap" viewBox={`0 0 ${layout.width} ${layout.height}`} onClick={(event) => {
+      const rect = event.currentTarget.getBoundingClientRect()
+      const wx = ((event.clientX - rect.left) / rect.width) * layout.width
+      const wy = ((event.clientY - rect.top) / rect.height) * layout.height
+      if (!host) return
+      onJump(host.clientWidth / 2 - wx * cam.k, host.clientHeight / 2 - wy * cam.k)
+    }}>
       {layout.edges.map((edge) => (
-        <path key={edge.id} d={curve(edge.x1, edge.y1, edge.x2, edge.y2)} fill="none" stroke="#8d8376" strokeWidth={1 / scale} />
+        <path key={edge.id} d={edgePath(edgeStyle, edge.x1, edge.y1, edge.x2, edge.y2)} fill="none" stroke="#8d8376" strokeWidth={1 / scale} />
       ))}
       <rect x={vx} y={vy} width={vw} height={vh} fill="rgba(181,129,26,0.12)" stroke="#b5811a" strokeWidth={1 / Math.max(scale, 0.2)} />
     </svg>
   )
 }
 
-interface Layout {
-  nodes: Placed[]
-  edges: Edge[]
-  width: number
-  height: number
-}
-
-function place(tree: TreeNode, graph: GraphStyle, collapsed: Set<string>): Layout {
-  const gapX = graph.rankSpacing
-  const gapY = graph.nodeSpacing
-  const measure = (node: TreeNode): number => {
-    if (collapsed.has(node.id) || node.branches.length === 0) return 1
-    return Math.max(1, node.branches.reduce((sum, branch) => sum + measure(branch.child), 0))
-  }
-  const nodes: Placed[] = []
-  const edges: Edge[] = []
-  let maxDepth = 0
-  const walk = (node: TreeNode, top: number, depth: number) => {
-    const height = measure(node)
-    const leaf = collapsed.has(node.id) || node.branches.length === 0
-    maxDepth = Math.max(maxDepth, depth)
-    nodes.push({ node, x: depth * gapX, y: (top + height / 2) * gapY, leaf })
-    if (leaf) return
-    let cursor = top
-    for (const branch of node.branches) {
-      const childHeight = measure(branch.child)
-      walk(branch.child, cursor, depth + 1)
-      cursor += childHeight
-    }
-  }
-  walk(tree, 0, 0)
-  if (graph.alignTerminals) {
-    for (const item of nodes) if (item.leaf) item.x = maxDepth * gapX
-  }
-  const byId = new Map(nodes.map((item) => [item.node.id, item]))
-  const link = (node: TreeNode) => {
-    if (collapsed.has(node.id)) return
-    const from = byId.get(node.id)
-    if (!from) return
-    for (const branch of node.branches) {
-      const to = byId.get(branch.child.id)
-      if (to) {
-        edges.push({
-          id: branch.id,
-          branch,
-          parentType: node.type,
-          x1: from.x + 28 * graph.nodeScale,
-          y1: from.y,
-          x2: to.x - 28 * graph.nodeScale,
-          y2: to.y,
-        })
-      }
-      link(branch.child)
-    }
-  }
-  link(tree)
-  const minX = Math.min(...nodes.map((item) => item.x)) - 80
-  const minY = Math.min(...nodes.map((item) => item.y)) - 56
-  const maxX = Math.max(...nodes.map((item) => item.x)) + 180
-  const maxY = Math.max(...nodes.map((item) => item.y)) + 72
-  for (const item of nodes) {
-    item.x -= minX
-    item.y -= minY
-  }
-  for (const edge of edges) {
-    edge.x1 -= minX
-    edge.x2 -= minX
-    edge.y1 -= minY
-    edge.y2 -= minY
-  }
-  return { nodes, edges, width: Math.max(240, maxX - minX), height: Math.max(180, maxY - minY) }
-}
-
-function edgeParent(layout: Layout, edge: Edge): string {
+function edgeParent(layout: Layout, edge: Layout['edges'][number]): string {
   const parent = layout.nodes.find((item) => item.node.branches.some((branch) => branch.id === edge.id))
   return parent?.node.id ?? ''
 }
 
-function curve(x1: number, y1: number, x2: number, y2: number): string {
-  const dx = Math.max(36, (x2 - x1) * 0.46)
-  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
-}
-
-function pointOn(x1: number, y1: number, x2: number, y2: number, t: number): { x: number; y: number } {
-  const dx = Math.max(36, (x2 - x1) * 0.46)
-  const c1x = x1 + dx
-  const c2x = x2 - dx
-  const u = 1 - t
-  return {
-    x: u ** 3 * x1 + 3 * u ** 2 * t * c1x + 3 * u * t ** 2 * c2x + t ** 3 * x2,
-    y: u ** 3 * y1 + 3 * u ** 2 * t * y1 + 3 * u * t ** 2 * y2 + t ** 3 * y2,
-  }
+function signature(node: TreeNode): string {
+  return `${node.id}:${node.branches.map((branch) => signature(branch.child)).join(',')}`
 }
 
 function glyph(type: TreeNode['type']): string {
-  switch (type) {
-    case 'decision':
-      return 'D'
-    case 'chance':
-      return 'C'
-    case 'terminal':
-      return ''
-    case 'markov':
-      return 'M'
-    case 'logic':
-      return '?'
-    case 'clone':
-      return '⧉'
-  }
+  if (type === 'decision') return 'D'
+  if (type === 'chance') return 'C'
+  if (type === 'markov') return 'M'
+  if (type === 'logic') return '?'
+  if (type === 'clone') return '⧉'
+  return ''
 }
 
 function showFormula(text: string | undefined, symbol: string, digits: number, lang: Lang): string {

@@ -716,6 +716,13 @@ export function SettingsView() {
           <label className="field"><span>{t(lang, 'nodeScale')}</span><input value={graph.nodeScale} onChange={(event) => patchGraph({ nodeScale: Number(event.target.value) })} /></label>
           <label className="field"><span>{t(lang, 'rankSpacing')}</span><input value={graph.rankSpacing} onChange={(event) => patchGraph({ rankSpacing: Number(event.target.value) })} /></label>
           <label className="field"><span>{t(lang, 'nodeSpacing')}</span><input value={graph.nodeSpacing} onChange={(event) => patchGraph({ nodeSpacing: Number(event.target.value) })} /></label>
+          <label className="field">
+            <span>{t(lang, 'edgeStyle')}</span>
+            <select value={graph.edgeStyle ?? 'curve'} onChange={(event) => patchGraph({ edgeStyle: event.target.value as 'curve' | 'orthogonal' })}>
+              <option value="curve">{t(lang, 'edgeCurve')}</option>
+              <option value="orthogonal">{t(lang, 'edgeOrtho')}</option>
+            </select>
+          </label>
           <label className="check"><input type="checkbox" checked={graph.alignTerminals} onChange={(event) => patchGraph({ alignTerminals: event.target.checked })} />{t(lang, 'align')}</label>
           {(['probability', 'payoffs', 'expectedValue', 'nodeNames', 'variables'] as const).map((key) => (
             <label key={key} className="check">

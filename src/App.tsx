@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { importTrex } from './engine/trex'
 import { normalizeModel } from './model/defaults'
-import { readTree } from './model/treeops'
+import { readTree, writeTree } from './model/treeops'
 import { StoreProvider, useApp, type View } from './model/store'
 import { downloadBlob, svgToPdf, svgToPng } from './export'
 import { t, tError } from './i18n'
@@ -157,6 +157,14 @@ function Shell() {
                   onSelectNode={(nodeId) => app.setSelection({ nodeId })}
                   onSelectBranch={(branchId, parentId) => app.setSelection({ nodeId: parentId, branchId })}
                   onToggle={(id) => app.toggleCollapse(id)}
+                  onEdit={(next) => app.edit((model) => writeTree(model, app.focus, next))}
+                  onOpenView={(view) => app.setView(view)}
+                  onGraph={(patch) =>
+                    app.edit((model) => ({
+                      ...model,
+                      preferences: { ...model.preferences, graph: { ...model.preferences.graph, ...patch } },
+                    }))
+                  }
                 />
               </div>
               <aside className="side right"><div className="scroll"><Inspector /></div></aside>

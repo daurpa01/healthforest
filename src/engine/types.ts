@@ -27,6 +27,9 @@ export interface TreeNode {
   cloneMasterId?: string
   /** If set, other clone nodes can point at this node. */
   masterId?: string
+  /** Manual canvas position. Missing coordinates follow the automatic layout. */
+  x?: number
+  y?: number
   /** Terminals inside a Markov transition tree jump to this state id. */
   jumpTo?: string
   markov?: MarkovSpec
@@ -200,6 +203,10 @@ export interface GraphStyle {
   rankSpacing: number
   nodeSpacing: number
   alignTerminals: boolean
+  /** curve = rounded connectors. orthogonal = straight corners. */
+  edgeStyle: 'curve' | 'orthogonal'
+  /** Round dragged positions to a coarse grid. */
+  snap: boolean
   show: GraphShow
   colors: GraphColors
 }
