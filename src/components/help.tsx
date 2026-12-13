@@ -65,14 +65,14 @@ const steps = {
   es: [
     ['Empieza por un ejemplo', 'En la portada, abre Árbol de decisión o Modelo de Markov. También puedes abrir un archivo .trex de TreeAge.'],
     ['El árbol se dibuja solo', 'Haz clic en un nodo para cambiar un nombre, una probabilidad o un pago. # completa la probabilidad que falta.'],
-    ['Mira el resultado', 'En Resultados ves el costo, el efecto, el RCEI y la frontera. Nada se calcula fuera de tu computador.'],
-    ['Guarda tu trabajo', 'Guardar descarga un archivo .healthforest.json. El botón ? abre las guías cuando las necesites.'],
+    ['Mira el resultado', 'En Resultados hay una frase que compara el RCEI con el umbral. Muévelo para ver cuándo cambia la estrategia. Nada se calcula fuera de tu computador.'],
+    ['Guarda tu trabajo', 'Guardar descarga un archivo .healthforest.json. En un árbol grande, Ver la ruta acerca la opción elegida. El botón ? abre las guías.'],
   ],
   en: [
     ['Start from an example', 'On the welcome screen, open Decision tree or Markov model. You can also open a TreeAge .trex file.'],
     ['The tree draws itself', 'Click a node to change a name, a probability or a payoff. # fills in the missing probability.'],
-    ['Look at the result', 'Results shows cost, effect, the ICER and the frontier. Nothing is calculated outside your computer.'],
-    ['Save your work', 'Save downloads a .healthforest.json file. The ? button opens the guides whenever you need them.'],
+    ['Look at the result', 'Results opens with a sentence that compares the ICER with the threshold. Move the threshold to see when the choice changes. Nothing is calculated outside your computer.'],
+    ['Save your work', 'Save downloads a .healthforest.json file. On a large tree, Show the path zooms to the chosen option. The ? button opens the guides.'],
   ],
 } as const
 

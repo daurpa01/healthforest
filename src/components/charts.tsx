@@ -390,16 +390,21 @@ export function StackedArea({
   series: { id: string; name: string; color: string; values: number[] }[]
 }) {
   if (!stages.length) return null
-  const w = 560
-  const h = 260
-  const pad = { l: 36, r: 12, t: 12, b: 28 }
+  const w = 640
+  const legendRows = Math.ceil(series.length / 3)
+  const h = 250 + legendRows * 18
+  const pad = { l: 44, r: 16, t: 16, b: 36 + legendRows * 16 }
   const X = (i: number) => pad.l + (i / Math.max(1, stages.length - 1)) * (w - pad.l - pad.r)
   const totals = stages.map((_, index) => series.reduce((sum, item) => sum + (item.values[index] ?? 0), 0))
   const max = Math.max(...totals, 1)
   const Y = (v: number) => h - pad.b - (v / max) * (h - pad.t - pad.b)
   let base = stages.map(() => 0)
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="plot">
+    <svg viewBox={`0 0 ${w} ${h}`} className="plot" role="img" style={{ fontFamily: 'var(--font, sans-serif)' }}>
+      <text x={8} y={pad.t + 4} fontSize="11" fill="currentColor">{formatAxis(max)}</text>
+      <text x={8} y={h - pad.b} fontSize="11" fill="currentColor">0</text>
+      <text x={pad.l} y={h - pad.b + 16} fontSize="11" fill="currentColor">{stages[0]}</text>
+      <text x={w - pad.r} y={h - pad.b + 16} textAnchor="end" fontSize="11" fill="currentColor">{stages[stages.length - 1]}</text>
       {series.map((item) => {
         const top = base.map((value, index) => value + (item.values[index] ?? 0))
         const d = [
@@ -410,8 +415,19 @@ export function StackedArea({
         base = top
         return <path key={item.id} d={d} fill={item.color} opacity="0.9" />
       })}
+      {series.map((item, index) => (
+        <g key={item.id} transform={`translate(${pad.l + (index % 3) * 190}, ${h - 12 - (legendRows - 1 - Math.floor(index / 3)) * 16})`}>
+          <rect x="0" y="-9" width="10" height="10" rx="2" fill={item.color} />
+          <text x="14" y="0" fontSize="11" fill="currentColor">{item.name}</text>
+        </g>
+      ))}
     </svg>
   )
+}
+
+function formatAxis(value: number): string {
+  if (value >= 100) return String(Math.round(value))
+  return value.toFixed(2)
 }
 
 export function ScatterPlane({

@@ -289,6 +289,7 @@ input[type='range'] { width: 100%; accent-color: var(--leaf); }
 .legend-row i { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; }
 .solo-view > .chart-card { margin-top: 12px; }
 .tag.good { color: var(--leaf); background: color-mix(in srgb, var(--leaf) 14%, transparent); }
+.ci { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; font-weight: 450; }
 
 .top-more, .more-menu { display: contents; }
 .more-toggle { display: none; }

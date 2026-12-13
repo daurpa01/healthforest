@@ -28,6 +28,10 @@ export interface PSASummary {
     sdCost: number
     sdEffect: number
     meanNmb: number
+    /** 2.5 and 97.5 percentiles. */
+    costCi: [number, number]
+    effectCi: [number, number]
+    nmbCi: [number, number]
   }[]
   ceac: { wtp: number; probability: Record<string, number> }[]
   ceaf: { wtp: number; strategyId: string; probability: number }[]
@@ -122,6 +126,9 @@ export function summarizePSA(trials: PSATrial[], wtpGrid: number[], wtp: number,
       sdCost: sampleSd(costs),
       sdEffect: sampleSd(effects),
       meanNmb: mean(nmb),
+      costCi: ci95(costs),
+      effectCi: ci95(effects),
+      nmbCi: ci95(nmb),
     }
   })
   const ceac = wtpGrid.map((threshold) => ({ wtp: threshold, probability: acceptability(trials, threshold) }))
@@ -292,6 +299,22 @@ function valueOf(trial: PSATrial, id: string): TrialStrategy {
   const found = trial.strategies.find((strategy) => strategy.id === id)
   if (!found) throw new Error(`missing strategy ${id}`)
   return found
+}
+
+function ci95(values: number[]): [number, number] {
+  return [percentile(values, 0.025), percentile(values, 0.975)]
+}
+
+/** Linear interpolation between sorted values. p is between 0 and 1. */
+export function percentile(values: number[], p: number): number {
+  if (!values.length) return Number.NaN
+  const sorted = [...values].sort((a, b) => a - b)
+  const clamped = Math.min(1, Math.max(0, p))
+  const index = (sorted.length - 1) * clamped
+  const lo = Math.floor(index)
+  const hi = Math.ceil(index)
+  if (lo === hi) return sorted[lo]
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (index - lo)
 }
 
 function mean(values: number[]): number {

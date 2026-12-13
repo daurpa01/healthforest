@@ -6,7 +6,7 @@ import { bia, branch, markov, model, node, pay, preferences, state } from './fix
 import { runMarkovCohort, simpsonWeights } from './markov'
 import { runMicrosimulation } from './microsim'
 import { biaOneWay, biaPsa, mixOverTime, runBia } from './bia'
-import { evppiBinned, runPSA, summarizePSA } from './psa'
+import { evppiBinned, percentile, runPSA, summarizePSA } from './psa'
 import { mulberry32 } from './prng'
 import { normalCdf, normalInv } from './stats'
 import { changeFromBase, oneWay, threshold, tornado, twoWay, widestStrategy } from './sensitivity'
@@ -452,6 +452,16 @@ describe('incertidumbre', () => {
     expect(first.trials.map((trial) => trial.strategies[0].cost)).toEqual(second.trials.map((trial) => trial.strategies[0].cost))
     expect(first.summary.strategies[0].meanCost).toBeGreaterThan(90)
     expect(first.summary.strategies[0].meanCost).toBeLessThan(110)
+    const ci = first.summary.strategies[0].costCi
+    expect(ci[0]).toBeLessThanOrEqual(first.summary.strategies[0].meanCost)
+    expect(ci[1]).toBeGreaterThanOrEqual(first.summary.strategies[0].meanCost)
+  })
+
+  it('el percentil 95 interpola la muestra ordenada', () => {
+    expect(percentile([1, 2, 3, 4], 0)).toBe(1)
+    expect(percentile([1, 2, 3, 4], 1)).toBe(4)
+    expect(percentile([1, 2, 3, 4], 0.5)).toBe(2.5)
+    expect(percentile([10, 30, 20], 0.5)).toBe(20)
   })
 
   it('encuentra el umbral donde cambia la estrategia', () => {

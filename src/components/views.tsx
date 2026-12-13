@@ -218,15 +218,26 @@ export function MarkovView() {
         <div className="kpi"><span className="kicker">{t(lang, 'effect')}</span><b>{formatNum(cohort.total.effect, 3, lang)}</b></div>
         <div className="kpi"><span className="kicker">{t(lang, 'cycles')}</span><b>{cohort.stagesRun}</b></div>
       </div>
-      <div className="chart-card">
-        <h3>{t(lang, 'trace')}</h3>
+      <ChartFrame title={t(lang, 'trace')} filename="traza" note={t(lang, 'traceNote')}>
         <StackedArea stages={cohort.cycles.map((row) => row.stage)} series={series} />
-      </div>
-      <div className="chart-card" style={{ marginTop: 12 }}>
-        <h3>{t(lang, 'survival')}</h3>
+      </ChartFrame>
+      <ChartFrame title={t(lang, 'survival')} filename="supervivencia">
         <LineChart series={[{ name: t(lang, 'survival'), color: '#1f6b4c', points: cohort.survival.map((value, index) => ({ x: index, y: value })) }]} yFormat={(value) => formatNum(value, 2, lang)} />
+      </ChartFrame>
+      <div className="view-head">
+        <h3>{t(lang, 'membership')}</h3>
+        <button className="btn" onClick={() => {
+          const rows = cohort.cycles.map((row) => {
+            const entry: Record<string, unknown> = { [lang === 'es' ? 'ciclo' : 'cycle']: row.stage }
+            for (const state of cohort.states) entry[state.name] = row.occupancy[state.id] ?? 0
+            entry[lang === 'es' ? 'costo' : 'cost'] = row.reward.cost ?? 0
+            entry[lang === 'es' ? 'efecto' : 'effect'] = row.reward.effect ?? 0
+            return entry
+          })
+          downloadBlob(lang === 'es' ? 'cohorte.csv' : 'cohort.csv', new Blob([toCsv(rows, lang)], { type: 'text/csv' }))
+        }}>{t(lang, 'exportCsv')}</button>
       </div>
-      <div className="table-wrap" style={{ marginTop: 12 }}>
+      <div className="table-wrap">
         <table>
           <thead>
             <tr>
@@ -606,10 +617,15 @@ export function PsaView() {
         <>
           <div className="table-wrap">
             <table>
-              <thead><tr><th>{t(lang, 'strategy')}</th><th className="num">{t(lang, 'mean')} {t(lang, 'cost')}</th><th className="num">{t(lang, 'sd')}</th><th className="num">{t(lang, 'mean')} {t(lang, 'effect')}</th><th className="num">{t(lang, 'nmb')}</th></tr></thead>
+              <thead><tr><th>{t(lang, 'strategy')}</th><th className="num">{t(lang, 'mean')} {t(lang, 'cost')} <Term label={t(lang, 'ci')} tip={t(lang, 'ciTip')} /></th><th className="num">{t(lang, 'mean')} {t(lang, 'effect')} <Term label={t(lang, 'ci')} tip={t(lang, 'ciTip')} /></th><th className="num">{t(lang, 'nmb')} <Term label={t(lang, 'ci')} tip={t(lang, 'ciTip')} /></th></tr></thead>
               <tbody>
                 {summary.strategies.map((row) => (
-                  <tr key={row.id}><td>{row.name}</td><td className="num">{formatMoney(row.meanCost, prefs.currencySymbol, 2, lang)}</td><td className="num">{formatNum(row.sdCost, 2, lang)}</td><td className="num">{formatNum(row.meanEffect, 3, lang)}</td><td className="num">{formatMoney(row.meanNmb, prefs.currencySymbol, 0, lang)}</td></tr>
+                  <tr key={row.id}>
+                    <td>{row.name}</td>
+                    <td className="num">{formatMoney(row.meanCost, prefs.currencySymbol, 0, lang)}<small className="ci">{formatMoney(row.costCi[0], prefs.currencySymbol, 0, lang)} – {formatMoney(row.costCi[1], prefs.currencySymbol, 0, lang)}</small></td>
+                    <td className="num">{formatNum(row.meanEffect, 3, lang)}<small className="ci">{formatNum(row.effectCi[0], 3, lang)} – {formatNum(row.effectCi[1], 3, lang)}</small></td>
+                    <td className="num">{formatMoney(row.meanNmb, prefs.currencySymbol, 0, lang)}<small className="ci">{formatMoney(row.nmbCi[0], prefs.currencySymbol, 0, lang)} – {formatMoney(row.nmbCi[1], prefs.currencySymbol, 0, lang)}</small></td>
+                  </tr>
                 ))}
               </tbody>
             </table>
@@ -686,6 +702,13 @@ export function BiaView() {
         </div>
       </div>
       <p className="help">{t(lang, 'biaNote')}</p>
+      <p className="sentence">
+        {result.cumulativeImpact > 1
+          ? t(lang, 'biaSpend', { years: bia.horizonYears, amount: money(result.cumulativeImpact) })
+          : result.cumulativeImpact < -1
+            ? t(lang, 'biaSave', { years: bia.horizonYears, amount: money(Math.abs(result.cumulativeImpact)) })
+            : t(lang, 'biaSame')}
+      </p>
       <Wizard title={t(lang, 'guide')} lead={t(lang, 'wizardBiaLead')} startOpen={bia.strategies.length === 0}>
         <StepLabel lang={lang} n={1} />
         <div className="choice-row">
@@ -733,17 +756,23 @@ export function BiaView() {
             <div className="kpi"><span className="kicker">{t(lang, 'currentWorld')}</span><b>{money(result.totalCurrent)}</b></div>
             <div className="kpi"><span className="kicker">{t(lang, 'newWorld')}</span><b>{money(result.totalNew)}</b></div>
           </div>
-          <div className="chart-card">
-            <h3>{t(lang, 'currentWorld')} / {t(lang, 'newWorld')}</h3>
+          <ChartFrame title={`${t(lang, 'currentWorld')} / ${t(lang, 'newWorld')}`} filename="presupuesto">
             <GroupedBars categories={result.years.map((year) => String(year.year + 1))} a={result.years.map((year) => year.currentCost)} b={result.years.map((year) => year.newCost)} aLabel={t(lang, 'currentWorld')} bLabel={t(lang, 'newWorld')} />
-          </div>
-          <div className="chart-card" style={{ marginTop: 12 }}>
-            <h3>{t(lang, 'impact')}</h3>
+          </ChartFrame>
+          <ChartFrame title={t(lang, 'impact')} filename="impacto">
             <LineChart series={[{ name: t(lang, 'cumulative'), color: '#1f6b4c', points: result.years.map((year) => ({ x: year.year + 1, y: year.cumulative })) }]} yFormat={money} />
-          </div>
+          </ChartFrame>
         </div>
       </div>
-      <div className="table-wrap" style={{ marginTop: 12 }}>
+      <div className="view-head">
+        <h3>{t(lang, 'impact')}</h3>
+        <button className="btn" onClick={() => downloadBlob(lang === 'es' ? 'presupuesto.csv' : 'budget.csv', new Blob([toCsv(result.years.map((year) => (
+          lang === 'es'
+            ? { ano: year.year + 1, poblacion: year.population, mundo_actual: year.currentCost, mundo_nuevo: year.newCost, impacto: year.impact, acumulado: year.cumulative }
+            : { year: year.year + 1, population: year.population, current: year.currentCost, new: year.newCost, impact: year.impact, cumulative: year.cumulative }
+        )), lang)], { type: 'text/csv' }))}>{t(lang, 'exportCsv')}</button>
+      </div>
+      <div className="table-wrap">
         <table>
           <thead><tr><th>{t(lang, 'year')}</th><th className="num">{t(lang, 'population')}</th><th className="num">{t(lang, 'currentWorld')}</th><th className="num">{t(lang, 'newWorld')}</th><th className="num">{t(lang, 'impact')}</th><th className="num">{t(lang, 'cumulative')}</th></tr></thead>
           <tbody>
