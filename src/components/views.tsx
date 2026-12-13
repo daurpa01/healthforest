@@ -496,8 +496,15 @@ export function SensitivityView() {
         )}
       </ChartFrame>
       <ChartFrame title={focus ? `${t(lang, 'tornado')}: ${focus.name}` : t(lang, 'tornado')} filename="tornado" note={t(lang, 'tornadoNote')}>
-        {bars.length && bars.some((bar) => Math.abs(bar.low - base) > 1e-6 || Math.abs(bar.high - base) > 1e-6) ? (
-          <TornadoChart bars={bars} base={base} format={formatOutcome} lowLabel={t(lang, 'lowValue')} highLabel={t(lang, 'highValue')} baseLabel={t(lang, 'baseCase')} />
+        {bars.some((bar) => Math.abs(bar.low - base) > 1e-6 || Math.abs(bar.high - base) > 1e-6) ? (
+          <TornadoChart
+            bars={bars.filter((bar) => Math.abs(bar.low - base) > 1e-6 || Math.abs(bar.high - base) > 1e-6)}
+            base={base}
+            format={formatOutcome}
+            lowLabel={t(lang, 'lowValue')}
+            highLabel={t(lang, 'highValue')}
+            baseLabel={t(lang, 'baseCase')}
+          />
         ) : (
           <p className="help">{bars.length ? t(lang, 'tornadoFlat') : t(lang, 'tornadoEmpty')}</p>
         )}
@@ -506,7 +513,11 @@ export function SensitivityView() {
         <div className="chart-card" style={{ marginTop: 12 }}>
           <h3>{t(lang, 'twoWay')}: {selected?.name} × {second.name}</h3>
           <HeatGrid cells={heat} colorOf={(id) => strategyColor(strategies.findIndex((item) => item.id === id))} />
-          <p className="help">{strategies.map((item) => item.name).join(' · ')}</p>
+          <p className="legend-row">
+            {strategies.map((item, index) => (
+              <span key={item.id}><i style={{ background: strategyColor(index) }} />{item.name}</span>
+            ))}
+          </p>
         </div>
       )}
       <div className="panel-card" style={{ marginTop: 12 }}>

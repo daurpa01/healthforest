@@ -188,6 +188,11 @@ function paddedDomain(values: number[], floorAtZero = false): [number, number] {
   return [lo, hi]
 }
 
+function aroundZero(values: number[]): [number, number] {
+  const [lo, hi] = paddedDomain(values)
+  return [Math.min(lo, 0), Math.max(hi, 0)]
+}
+
 function tickValues(lo: number, hi: number, count: number): number[] {
   return Array.from({ length: count }, (_, index) => lo + ((hi - lo) * index) / (count - 1))
 }
@@ -275,9 +280,11 @@ export function TornadoChart({
   const mid = X(base)
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="plot" role="img" style={{ fontFamily: 'var(--font, sans-serif)' }}>
-      <text x={labelW} y={16} fontSize="11" fill={inkBlue}>{lowLabel}</text>
-      <text x={mid + 6} y={16} fontSize="11" fill="currentColor">{baseLabel}</text>
-      <text x={w - right} y={16} textAnchor="end" fontSize="11" fill={inkGreen}>{highLabel}</text>
+      <rect x={labelW} y={6} width={10} height={10} rx="2" fill={inkBlue} />
+      <text x={labelW + 14} y={15} fontSize="11" fill="currentColor">{lowLabel}</text>
+      <rect x={labelW + 110} y={6} width={10} height={10} rx="2" fill={inkGreen} />
+      <text x={labelW + 124} y={15} fontSize="11" fill="currentColor">{highLabel}</text>
+      <text x={mid + 6} y={15} fontSize="11" fill="currentColor">{baseLabel}</text>
       <line x1={mid} y1={22} x2={mid} y2={h - 6} stroke="currentColor" strokeDasharray="3 3" opacity="0.55" />
       {bars.map((bar, index) => {
         const y = top + index * rowH + 6
@@ -392,17 +399,19 @@ export function ScatterPlane({
   const ids = [...new Set(points.map((point) => point.strategyId))]
   const w = 640
   const h = 380
-  const pad = { l: 56, r: 18, t: 22, b: 48 + Math.ceil(ids.length / 3) * 16 }
-  const span = Math.max(...points.map((point) => Math.abs(point.incrementalEffect)), ...points.map((point) => Math.abs(point.incrementalCost)), 1) * 1.15
-  const X = (x: number) => w / 2 + (x / span) * (w / 2 - pad.r)
-  const Y = (y: number) => (h - pad.b + pad.t) / 2 - (y / span) * ((h - pad.b - pad.t) / 2)
+  const pad = { l: 64, r: 18, t: 22, b: 48 + Math.ceil(ids.length / 3) * 16 }
+  const [xLo, xHi] = aroundZero(points.map((point) => point.incrementalEffect))
+  const [yLo, yHi] = aroundZero(points.map((point) => point.incrementalCost))
+  const X = (x: number) => pad.l + ((x - xLo) / (xHi - xLo || 1)) * (w - pad.l - pad.r)
+  const Y = (y: number) => h - pad.b - ((y - yLo) / (yHi - yLo || 1)) * (h - pad.t - pad.b)
+  const threshold = clipSegment(xLo, yLo, xHi, yHi, 0, 0, wtp)
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="plot" role="img" style={{ fontFamily: 'var(--font, sans-serif)' }}>
       <text x={pad.l} y={16} fontSize="12" fill="currentColor">{yLabel}</text>
       <text x={w - pad.r} y={h - pad.b + 28} textAnchor="end" fontSize="12" fill="currentColor">{xLabel}</text>
       <line x1={pad.l} y1={Y(0)} x2={w - pad.r} y2={Y(0)} stroke="currentColor" opacity="0.3" />
       <line x1={X(0)} y1={pad.t} x2={X(0)} y2={h - pad.b} stroke="currentColor" opacity="0.3" />
-      <line x1={X(-span)} y1={Y(-wtp * span)} x2={X(span)} y2={Y(wtp * span)} stroke={inkGold} strokeDasharray="4 4" />
+      {threshold && <line x1={X(threshold[0])} y1={Y(threshold[1])} x2={X(threshold[2])} y2={Y(threshold[3])} stroke={inkGold} strokeDasharray="4 4" />}
       {points.map((point, index) => (
         <circle key={index} cx={X(point.incrementalEffect)} cy={Y(point.incrementalCost)} r="2.4" fill={colors[point.strategyId] ?? inkGreen} opacity="0.55" />
       ))}
