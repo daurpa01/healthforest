@@ -9,7 +9,8 @@ import { biaOneWay, biaPsa, mixOverTime, runBia } from './bia'
 import { evppiBinned, runPSA, summarizePSA } from './psa'
 import { mulberry32 } from './prng'
 import { normalCdf, normalInv } from './stats'
-import { oneWay, threshold, tornado } from './sensitivity'
+import { oneWay, threshold, tornado, twoWay, widestStrategy } from './sensitivity'
+import { decisionExample } from '../model/examples'
 import { compileScope } from './scope'
 import { rollback } from './tree'
 import type { PSATrial } from './psa'
@@ -475,6 +476,13 @@ describe('incertidumbre', () => {
     const bars = tornado(m, 'cost', 'A')
     expect(bars[0].variable).toBe('c')
     expect(bars[0].swing).toBeCloseTo(100)
+  })
+
+  it('abre el tornado en la estrategia que de verdad se mueve', () => {
+    const example = decisionExample()
+    expect(widestStrategy(example, 'nmb')).toBe('new')
+    const heat = twoWay(example, 'p_resp', 0.5, 0.95, 'c_nuevo', 2000, 8000, 6, 'nmb')
+    expect(new Set(heat.map((cell) => cell.bestId)).size).toBeGreaterThan(1)
   })
 })
 

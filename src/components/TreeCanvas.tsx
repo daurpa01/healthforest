@@ -193,9 +193,9 @@ export function TreeCanvas({
           {edgeStyle === 'curve' ? t(lang, 'edgeCurve') : t(lang, 'edgeOrtho')}
         </button>
         <button className={`btn btn-tiny${graph.snap ? ' on' : ''}`} onClick={() => onGraph({ snap: !graph.snap })}>{t(lang, 'snapGrid')}</button>
-        <button className={`btn btn-tiny${showRoll ? ' on' : ''}`} onClick={() => { setShowRoll((value) => !value); setCalcId(null) }}>Roll back (calcular valores esperados)</button>
+        <button className={`btn btn-tiny${showRoll ? ' on' : ''}`} onClick={() => { setShowRoll((value) => !value); setCalcId(null) }}>{showRoll ? t(lang, 'rollbackHide') : t(lang, 'rollbackShow')}</button>
       </div>
-      {!menu && !selectedNode && <div className="empty-hint">{t(lang, 'emptyTreeHint')}</div>}
+      {!menu && !selectedNode && tree.branches.length === 0 && <div className="empty-hint">{t(lang, 'emptyTreeHint')}</div>}
       <svg id="tree-svg" className="tree-svg" viewBox={`0 0 ${size.w} ${size.h}`} width={size.w} height={size.h}>
         <g transform={`translate(${cam.x} ${cam.y}) scale(${cam.k})`}>
           {layout.edges.map((edge) => {

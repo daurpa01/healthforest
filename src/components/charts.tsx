@@ -76,7 +76,7 @@ export function FrontierChart({
   const w = 720
   const h = 420
   const [x0, x1] = paddedDomain(rows.map((row) => row.effect))
-  const [y0, y1] = paddedDomain(rows.map((row) => row.cost))
+  const [y0, y1] = paddedDomain(rows.map((row) => row.cost), true)
   const X = (x: number) => pad.l + ((x - x0) / (x1 - x0 || 1)) * (w - pad.l - pad.r)
   const Y = (y: number) => h - pad.b - ((y - y0) / (y1 - y0 || 1)) * (h - pad.t - pad.b)
   const frontier = cea.frontierIds
@@ -176,13 +176,15 @@ function legendItems(
   return items
 }
 
-function paddedDomain(values: number[]): [number, number] {
+function paddedDomain(values: number[], floorAtZero = false): [number, number] {
   let lo = Math.min(...values)
   let hi = Math.max(...values)
   const span = hi - lo
-  const pad = span < 1e-9 ? Math.max(Math.abs(lo) * 0.08, 0.5) : span * 0.22
+  const pad = span < 1e-9 ? Math.max(Math.abs(lo) * 0.08, 0.5) : span * 0.16
   lo -= pad
   hi += pad
+  if (floorAtZero && Math.min(...values) >= 0 && lo < 0) lo = 0
+  if (!(hi > lo)) hi = lo + 1
   return [lo, hi]
 }
 
@@ -288,17 +290,21 @@ export function TornadoChart({
           <g key={bar.label}>
             <title>{`${bar.label}: ${format(bar.low)} → ${format(bar.high)}`}</title>
             <text x={8} y={y + 11} fontSize="12" fill="currentColor">{shown}</text>
-            {segments.map((segment) => (
-              <rect
-                key={segment.color}
-                x={Math.min(mid, X(segment.end))}
-                y={y}
-                width={Math.max(2, Math.abs(X(segment.end) - mid))}
-                height={14}
-                rx="2"
-                fill={segment.color}
-              />
-            ))}
+            {segments.map((segment) => {
+              const width = Math.abs(X(segment.end) - mid)
+              if (width < 1.5) return null
+              return (
+                <rect
+                  key={segment.color}
+                  x={Math.min(mid, X(segment.end))}
+                  y={y}
+                  width={width}
+                  height={14}
+                  rx="2"
+                  fill={segment.color}
+                />
+              )
+            })}
           </g>
         )
       })}

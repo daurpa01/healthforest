@@ -55,6 +55,21 @@ export function tornado(model: HealthModel, outcome: OutcomeKind, strategyId?: s
   return bars.sort((a, b) => b.swing - a.swing)
 }
 
+/** Strategy whose result moves the most across the variable ranges. Tornado charts should open on this one. */
+export function widestStrategy(model: HealthModel, outcome: OutcomeKind): string | undefined {
+  const strategies = analyzeCea(rollback(model).strategies, model.preferences).strategies
+  let bestId: string | undefined
+  let best = -1
+  for (const strategy of strategies) {
+    const swing = tornado(model, outcome, strategy.id).reduce((sum, bar) => sum + bar.swing, 0)
+    if (swing > best) {
+      best = swing
+      bestId = strategy.id
+    }
+  }
+  return bestId
+}
+
 export interface TwoWayCell {
   x: number
   y: number

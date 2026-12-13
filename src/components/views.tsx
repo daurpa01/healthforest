@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { oneWay, threshold, tornado, twoWay } from '../engine/sensitivity'
+import { oneWay, threshold, tornado, twoWay, widestStrategy } from '../engine/sensitivity'
 import { evppiBinned, strategyNmbTable, type PSASummary, type PSATrial } from '../engine/psa'
 import { biaOneWay, runBia } from '../engine/bia'
 import { markovToDiagram } from '../engine/diagram'
@@ -24,28 +24,30 @@ export function ResultsView() {
   if (!app.analysis.ok) return <ErrorNote />
   const { cea } = app.analysis
   const money = (value: number) => formatMoney(value, prefs.currencySymbol, prefs.decimals, lang)
+  const proseMoney = (value: number) => formatMoney(value, prefs.currencySymbol, Math.abs(value) >= 100 && Math.abs(value - Math.round(value)) < 1e-6 ? 0 : prefs.decimals, lang)
   const num = (value: number) => formatNum(value, prefs.decimals, lang)
   const reading = readCea(cea)
   const optimal = reading.optimal
   const unit = app.model.payoffs.find((payoff) => payoff.role === 'effect')?.label || t(lang, 'effectUnit')
-  const statusLabel = (status: string) => {
-    if (status === 'strong') return t(lang, 'dominated')
-    if (status === 'extended') return t(lang, 'extended')
-    if (status === 'reference') return t(lang, 'reference')
+  const statusLabel = (row: (typeof reading.byCost)[number]) => {
+    if (row.status === 'strong') return t(lang, 'dominated')
+    if (row.status === 'extended') return t(lang, 'extended')
+    if (row.icer !== null && row.icer > cea.wtp) return t(lang, 'aboveWtp')
+    if (row.status === 'reference') return t(lang, 'reference')
     return t(lang, 'undominated')
   }
   const sentence = readingSentence(
     reading,
     {
-      wtp: money(cea.wtp),
+      wtp: proseMoney(cea.wtp),
       unit,
-      cost: money(optimal.cost),
+      cost: proseMoney(optimal.cost),
       effect: num(optimal.effect),
-      icer: reading.icer === null ? '—' : money(reading.icer),
-      nextIcer: reading.nextIcer === null ? '—' : money(reading.nextIcer),
-      incCost: reading.incrementalCost === null ? '—' : money(Math.abs(reading.incrementalCost)),
+      icer: reading.icer === null ? '—' : proseMoney(reading.icer),
+      nextIcer: reading.nextIcer === null ? '—' : proseMoney(reading.nextIcer),
+      incCost: reading.incrementalCost === null ? '—' : proseMoney(Math.abs(reading.incrementalCost)),
       incEffect: reading.incrementalEffect === null ? '—' : num(Math.abs(reading.incrementalEffect)),
-      savings: reading.incrementalCost === null ? '—' : money(Math.abs(reading.incrementalCost)),
+      savings: reading.incrementalCost === null ? '—' : proseMoney(Math.abs(reading.incrementalCost)),
     },
     lang,
   )
@@ -55,7 +57,7 @@ export function ResultsView() {
   }
   const exportTable = () => {
     const rows = reading.byCost.map((row) => {
-      const state = row.id === cea.optimalId ? t(lang, 'optimalShort') : statusLabel(row.status)
+      const state = row.id === cea.optimalId ? t(lang, 'optimalShort') : statusLabel(row)
       const icer = row.status === 'strong' || row.status === 'extended' ? null : row.icer
       return lang === 'es'
         ? { estrategia: row.name, costo: row.cost, efecto: row.effect, costo_incremental: row.incrementalCost, efecto_incremental: row.incrementalEffect, rcei: icer, beneficio_neto: row.nmb, estado: state }
@@ -77,9 +79,9 @@ export function ResultsView() {
         <p className="sentence">{sentence}</p>
         <div className="kpi-row">
           <div className="kpi"><span className="kicker">{t(lang, 'optimalIs')}</span><b>{optimal.name}</b></div>
-          <div className="kpi"><span className="kicker"><Term label={t(lang, 'wtp')} tip={t(lang, 'hintWtp')} /></span><b>{money(prefs.wtp)}</b></div>
-          <div className="kpi"><span className="kicker"><Term label={t(lang, 'nmb')} tip={t(lang, 'tipNmb')} /></span><b>{money(optimal.nmb)}</b></div>
-          <div className="kpi"><span className="kicker"><Term label={t(lang, 'icer')} tip={t(lang, 'tipIcer')} /></span><b>{reading.icer === null ? '—' : money(reading.icer)}</b></div>
+          <div className="kpi"><span className="kicker"><Term label={t(lang, 'wtp')} tip={t(lang, 'hintWtp')} /></span><b>{proseMoney(prefs.wtp)}</b></div>
+          <div className="kpi"><span className="kicker"><Term label={t(lang, 'nmb')} tip={t(lang, 'tipNmb')} /></span><b>{proseMoney(optimal.nmb)}</b></div>
+          <div className="kpi"><span className="kicker"><Term label={t(lang, 'icer')} tip={t(lang, 'tipIcer')} /></span><b>{reading.icer === null ? '—' : proseMoney(reading.icer)}</b></div>
         </div>
         <div className="wtp-row">
           <label className="field">
@@ -123,15 +125,15 @@ export function ResultsView() {
                 <td className="num">{row.incrementalCost === null ? '—' : money(row.incrementalCost)}</td>
                 <td className="num">{row.incrementalEffect === null ? '—' : num(row.incrementalEffect)}</td>
                 <td className="num" title={row.dominatedBy ? t(lang, 'dominatedBy', { name: row.dominatedBy }) : undefined}>
-                  {row.status === 'strong' || row.status === 'extended' ? statusLabel(row.status) : formatIcer(row.icer, prefs.currencySymbol, prefs.decimals, lang)}
+                  {row.status === 'strong' || row.status === 'extended' ? statusLabel(row) : formatIcer(row.icer, prefs.currencySymbol, prefs.decimals, lang)}
                 </td>
                 <td className="num">{money(row.nmb)}</td>
                 <td className="num">{num(row.nhb)}</td>
                 <td>
                   {row.id === cea.optimalId && <span className="tag good">{t(lang, 'optimalShort')}</span>}
                   {row.id !== cea.optimalId && (
-                    <span className={`tag${row.status === 'strong' ? ' bad' : row.status === 'extended' ? ' ext' : ''}`} title={row.dominatedBy ? t(lang, 'dominatedBy', { name: row.dominatedBy }) : undefined}>
-                      {statusLabel(row.status)}
+                    <span className={`tag${row.status === 'strong' ? ' bad' : row.status === 'extended' ? ' ext' : row.icer !== null && row.icer > cea.wtp ? ' ext' : ''}`} title={row.dominatedBy ? t(lang, 'dominatedBy', { name: row.dominatedBy }) : undefined}>
+                      {statusLabel(row)}
                     </span>
                   )}
                 </td>
@@ -408,7 +410,15 @@ export function SensitivityView() {
   const [variable, setVariable] = useState(variables[0]?.name ?? '')
   const [outcome, setOutcome] = useState<'nmb' | 'cost' | 'effect' | 'icer'>('nmb')
   const strategies = app.analysis.ok ? app.analysis.cea.strategies : []
-  const [strategyId, setStrategyId] = useState(strategies[0]?.id ?? '')
+  const [manualId, setManualId] = useState<string | null>(null)
+  const suggestedId = useMemo(() => {
+    try {
+      return widestStrategy(app.model, outcome)
+    } catch {
+      return undefined
+    }
+  }, [app.model, outcome])
+  const strategyId = manualId && strategies.some((strategy) => strategy.id === manualId) ? manualId : suggestedId ?? strategies[0]?.id ?? ''
   const selected = variables.find((item) => item.name === variable) ?? variables[0]
   const line = useMemo(() => {
     if (!selected || selected.low === undefined || selected.high === undefined) return []
@@ -468,7 +478,7 @@ export function SensitivityView() {
           </select>
         </label>
         <label className="field"><span>{t(lang, 'strategy')}</span>
-          <select value={strategyId} onChange={(event) => setStrategyId(event.target.value)}>{strategies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+          <select value={strategyId} onChange={(event) => setManualId(event.target.value)}>{strategies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
         </label>
       </div>
       <ChartFrame title={t(lang, 'oneWay')} filename={lang === 'es' ? 'una-via' : 'one-way'} note={t(lang, 'oneWayNote')}>
@@ -485,11 +495,11 @@ export function SensitivityView() {
           <p className="help">{t(lang, 'sensEmpty')}</p>
         )}
       </ChartFrame>
-      <ChartFrame title={t(lang, 'tornado')} filename="tornado" note={t(lang, 'tornadoNote')}>
-        {bars.length ? (
+      <ChartFrame title={focus ? `${t(lang, 'tornado')}: ${focus.name}` : t(lang, 'tornado')} filename="tornado" note={t(lang, 'tornadoNote')}>
+        {bars.length && bars.some((bar) => Math.abs(bar.low - base) > 1e-6 || Math.abs(bar.high - base) > 1e-6) ? (
           <TornadoChart bars={bars} base={base} format={formatOutcome} lowLabel={t(lang, 'lowValue')} highLabel={t(lang, 'highValue')} baseLabel={t(lang, 'baseCase')} />
         ) : (
-          <p className="help">{t(lang, 'tornadoEmpty')}</p>
+          <p className="help">{bars.length ? t(lang, 'tornadoFlat') : t(lang, 'tornadoEmpty')}</p>
         )}
       </ChartFrame>
       {heat.length > 0 && second && (

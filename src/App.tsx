@@ -174,7 +174,7 @@ function Shell() {
               <aside className="side right"><div className="scroll"><Inspector /></div></aside>
             </div>
           )}
-          <Suspense fallback={<div className="solo-view"><p className="help">{t(lang, 'running')}</p></div>}>
+          <Suspense fallback={<div className="solo-view"><p className="help">{t(lang, 'opening')}</p></div>}>
             {app.view === 'results' && <ResultsView />}
             {app.view === 'markov' && <MarkovView />}
             {app.view === 'sensitivity' && <SensitivityView />}
