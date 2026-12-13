@@ -60,10 +60,16 @@ export function TreeCanvas({
   const edgeStyle = graph.edgeStyle === 'orthogonal' ? 'orthogonal' : 'curve'
 
   useEffect(() => {
-    const frame = window.requestAnimationFrame(() => fit())
-    return () => window.cancelAnimationFrame(frame)
+    const handle = window.requestAnimationFrame(() => {
+      const rect = host.current?.getBoundingClientRect()
+      if (!rect || rect.width < 80) return
+      const fitK = Math.min((rect.width - 120) / Math.max(layout.width, 1), (rect.height - 100) / Math.max(layout.height, 1), 1.15)
+      if (fitK < 0.55 && optimal.size > 0) focusOptimal()
+      else fit()
+    })
+    return () => window.cancelAnimationFrame(handle)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shape])
+  }, [shape, optimal.size])
 
   function zoomBy(factor: number) {
     const rect = host.current?.getBoundingClientRect()
@@ -77,11 +83,36 @@ export function TreeCanvas({
     })
   }
 
-  function fit() {
+  function frame(box: { minX: number; minY: number; maxX: number; maxY: number }, pinStart: boolean) {
     const rect = host.current?.getBoundingClientRect()
     if (!rect || rect.width < 80 || rect.height < 80) return
-    const k = Math.min((rect.width - 120) / layout.width, (rect.height - 100) / layout.height, 1.15)
-    setCam({ k: Math.max(0.28, k), x: (rect.width - layout.width * k) / 2, y: (rect.height - layout.height * k) / 2 })
+    const w = Math.max(120, box.maxX - box.minX)
+    const h = Math.max(120, box.maxY - box.minY)
+    const fitK = Math.min((rect.width - 80) / w, (rect.height - 80) / h, 1.25)
+    const k = pinStart ? Math.min(1.15, Math.max(fitK, 0.72)) : Math.max(0.28, fitK)
+    const boxW = w * k
+    const x = pinStart && boxW > rect.width - 48 ? 40 - box.minX * k : (rect.width - boxW) / 2 - box.minX * k
+    const y = (rect.height - h * k) / 2 - box.minY * k
+    setCam({ k, x, y })
+  }
+
+  function fit() {
+    frame({ minX: 0, minY: 0, maxX: layout.width, maxY: layout.height }, false)
+  }
+
+  function focusOptimal() {
+    const edges = layout.edges.filter((edge) => optimal.has(edge.id))
+    if (!edges.length) {
+      fit()
+      return
+    }
+    const xs = edges.flatMap((edge) => [edge.x1, edge.x2])
+    const ys = edges.flatMap((edge) => [edge.y1, edge.y2])
+    const pad = 64
+    frame(
+      { minX: Math.min(...xs) - pad, maxX: Math.max(...xs) + pad, minY: Math.min(...ys) - pad, maxY: Math.max(...ys) + pad },
+      true,
+    )
   }
 
   useEffect(() => {
@@ -188,6 +219,7 @@ export function TreeCanvas({
         <button className="btn btn-tiny" onClick={() => zoomBy(1.15)}>{t(lang, 'zoomIn')}</button>
         <button className="btn btn-tiny" onClick={() => zoomBy(1 / 1.15)}>{t(lang, 'zoomOut')}</button>
         <button className="btn btn-tiny" onClick={fit}>{t(lang, 'fit')}</button>
+        <button className="btn btn-tiny" onClick={focusOptimal} disabled={optimal.size === 0}>{t(lang, 'focusPath')}</button>
         <button className="btn btn-tiny" onClick={() => onEdit(clearLayout(tree))}>{t(lang, 'autoLayout')}</button>
         <button className="btn btn-tiny" onClick={() => onGraph({ edgeStyle: edgeStyle === 'curve' ? 'orthogonal' : 'curve' })}>
           {edgeStyle === 'curve' ? t(lang, 'edgeCurve') : t(lang, 'edgeOrtho')}

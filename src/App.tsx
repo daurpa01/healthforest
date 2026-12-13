@@ -33,6 +33,7 @@ function Shell() {
   const lang = app.lang
   const fileRef = useRef<HTMLInputElement>(null)
   const [tab, setTab] = useState<'outline' | 'data'>('outline')
+  const [more, setMore] = useState(false)
   const [readyMs, setReadyMs] = useState<number | null>(null)
   useEffect(() => {
     setReadyMs(Math.round(performance.now()))
@@ -92,20 +93,25 @@ function Shell() {
           <input className="model-name" aria-label={t(lang, 'modelName')} value={app.model.name} onChange={(event) => app.edit((model) => ({ ...model, name: event.target.value }), false)} />
           <span className={`status-pill${app.analysis.ok ? '' : ' bad'}`}>{app.analysis.ok ? t(lang, 'calculated') : t(lang, 'notCalculated')}</span>
           <div className="spacer" />
-          <button className="btn-ghost" onClick={() => app.undo()} title={t(lang, 'undo')}>{t(lang, 'undo')}</button>
-          <button className="btn-ghost" onClick={() => app.redo()} title={t(lang, 'redo')}>{t(lang, 'redo')}</button>
-          <button className="btn-ghost" onClick={() => fileRef.current?.click()}>{t(lang, 'open')}</button>
-          <button className="btn" onClick={() => downloadBlob(`${safeName(app.model.name)}.healthforest.json`, new Blob([JSON.stringify(app.model, null, 2)], { type: 'application/json' }))}>{t(lang, 'save')}</button>
-          {app.view === 'tree' && (
-            <>
-              <button className="btn-ghost" onClick={() => exportTree('svg')}>SVG</button>
-              <button className="btn-ghost" onClick={() => exportTree('png')}>PNG</button>
-              <button className="btn-ghost" onClick={() => exportTree('pdf')}>PDF</button>
-            </>
-          )}
-          <button className="btn-ghost" onClick={() => app.setTheme(app.model.preferences.graph.theme === 'light' ? 'dark' : app.model.preferences.graph.theme === 'dark' ? 'publication' : 'light')}>
-            {app.model.preferences.graph.theme === 'light' ? t(lang, 'themeDark') : app.model.preferences.graph.theme === 'dark' ? t(lang, 'themePub') : t(lang, 'themeLight')}
-          </button>
+          <div className={`top-more${more ? ' open' : ''}`}>
+            <button type="button" className="btn more-toggle" aria-expanded={more} onClick={() => setMore((open) => !open)}>{t(lang, 'more')}</button>
+            <div className="more-menu">
+              <button className="btn-ghost" onClick={() => { setMore(false); app.undo() }} title={t(lang, 'undo')}>{t(lang, 'undo')}</button>
+              <button className="btn-ghost" onClick={() => { setMore(false); app.redo() }} title={t(lang, 'redo')}>{t(lang, 'redo')}</button>
+              <button className="btn-ghost" onClick={() => { setMore(false); fileRef.current?.click() }}>{t(lang, 'open')}</button>
+              <button className="btn" onClick={() => { setMore(false); downloadBlob(`${safeName(app.model.name)}.healthforest.json`, new Blob([JSON.stringify(app.model, null, 2)], { type: 'application/json' })) }}>{t(lang, 'save')}</button>
+              {app.view === 'tree' && (
+                <>
+                  <button className="btn-ghost" onClick={() => { setMore(false); void exportTree('svg') }}>SVG</button>
+                  <button className="btn-ghost" onClick={() => { setMore(false); void exportTree('png') }}>PNG</button>
+                  <button className="btn-ghost" onClick={() => { setMore(false); void exportTree('pdf') }}>PDF</button>
+                </>
+              )}
+              <button className="btn-ghost" onClick={() => { setMore(false); app.setTheme(app.model.preferences.graph.theme === 'light' ? 'dark' : app.model.preferences.graph.theme === 'dark' ? 'publication' : 'light') }}>
+                {app.model.preferences.graph.theme === 'light' ? t(lang, 'themeDark') : app.model.preferences.graph.theme === 'dark' ? t(lang, 'themePub') : t(lang, 'themeLight')}
+              </button>
+            </div>
+          </div>
           <button className="btn-gold" onClick={() => app.setLang(lang === 'es' ? 'en' : 'es')}>{lang === 'es' ? 'EN' : 'ES'}</button>
           <button className="btn-ghost" onClick={() => app.setHelp(true)} title={t(lang, 'help')}>?</button>
           <input ref={fileRef} type="file" accept=".json,.trex,.xml,application/json" hidden onChange={async (event) => {

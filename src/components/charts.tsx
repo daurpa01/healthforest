@@ -217,17 +217,21 @@ function clipSegment(x0: number, y0: number, x1: number, y1: number, effect: num
 export function LineChart({
   series,
   yFormat,
+  markZero = false,
 }: {
   series: { name: string; color: string; points: { x: number; y: number }[] }[]
   yFormat: (n: number) => string
+  /** Draw zero, and include it in the scale. Used when the series is a change from the base case. */
+  markZero?: boolean
 }) {
   const all = series.flatMap((item) => item.points)
   if (!all.length) return null
   const w = 640
   const h = 300
-  const pad = { l: 64, r: 16, t: 28, b: 28 }
+  const pad = { l: 78, r: 16, t: 28, b: 28 }
   const xs = all.map((point) => point.x)
   const ys = all.map((point) => point.y)
+  if (markZero) ys.push(0)
   const x0 = Math.min(...xs)
   const x1 = Math.max(...xs)
   const y0 = Math.min(...ys)
@@ -242,6 +246,7 @@ export function LineChart({
       ))}
       <line x1={pad.l} y1={pad.t} x2={pad.l} y2={h - pad.b} stroke="currentColor" opacity="0.35" />
       <line x1={pad.l} y1={h - pad.b} x2={w - pad.r} y2={h - pad.b} stroke="currentColor" opacity="0.35" />
+      {markZero && <line x1={pad.l} y1={Y(0)} x2={w - pad.r} y2={Y(0)} stroke="currentColor" strokeDasharray="4 3" opacity="0.45" />}
       {series.map((item) => (
         <polyline key={item.name} fill="none" stroke={item.color} strokeWidth="2" points={item.points.map((point) => `${X(point.x)},${Y(point.y)}`).join(' ')} />
       ))}
@@ -322,27 +327,57 @@ export function TornadoChart({
 export function HeatGrid({
   cells,
   colorOf,
+  xLabel = '',
+  yLabel = '',
+  formatX = (value) => String(value),
+  formatY = (value) => String(value),
+  lowToHigh = 'bajo → alto',
 }: {
   cells: { x: number; y: number; bestId: string }[]
   colorOf: (id: string) => string
+  xLabel?: string
+  yLabel?: string
+  formatX?: (n: number) => string
+  formatY?: (n: number) => string
+  lowToHigh?: string
 }) {
-  const size = 280
+  const plot = 260
+  const left = 86
+  const top = 18
+  const right = 12
+  const bottom = 54
+  const w = left + plot + right
+  const h = top + plot + bottom
   const xs = [...new Set(cells.map((item) => item.x))].sort((a, b) => a - b)
   const ys = [...new Set(cells.map((item) => item.y))].sort((a, b) => a - b)
-  const cellW = size / Math.max(1, xs.length)
-  const cellH = size / Math.max(1, ys.length)
+  const cellW = plot / Math.max(1, xs.length)
+  const cellH = plot / Math.max(1, ys.length)
   return (
-    <svg viewBox={`0 0 ${size} ${size}`} className="plot">
+    <svg viewBox={`0 0 ${w} ${h}`} className="plot" role="img" style={{ fontFamily: 'var(--font, sans-serif)' }}>
+      <text transform={`translate(16 ${top + plot / 2}) rotate(-90)`} textAnchor="middle" fontSize="12" fill="currentColor">{yLabel} · {lowToHigh}</text>
       {cells.map((item) => (
         <rect
           key={`${item.x}-${item.y}`}
-          x={xs.indexOf(item.x) * cellW}
-          y={(ys.length - 1 - ys.indexOf(item.y)) * cellH}
+          x={left + xs.indexOf(item.x) * cellW}
+          y={top + (ys.length - 1 - ys.indexOf(item.y)) * cellH}
           width={cellW - 1}
           height={cellH - 1}
           fill={colorOf(item.bestId)}
         />
       ))}
+      {ys.length > 0 && (
+        <>
+          <text x={left - 6} y={top + 10} textAnchor="end" fontSize="10" fill="currentColor">{formatY(ys[ys.length - 1])}</text>
+          <text x={left - 6} y={top + plot} textAnchor="end" fontSize="10" fill="currentColor">{formatY(ys[0])}</text>
+        </>
+      )}
+      {xs.length > 0 && (
+        <>
+          <text x={left} y={top + plot + 16} fontSize="10" fill="currentColor">{formatX(xs[0])}</text>
+          <text x={left + plot} y={top + plot + 16} textAnchor="end" fontSize="10" fill="currentColor">{formatX(xs[xs.length - 1])}</text>
+        </>
+      )}
+      <text x={left} y={h - 8} fontSize="12" fill="currentColor">{xLabel} · {lowToHigh}</text>
     </svg>
   )
 }

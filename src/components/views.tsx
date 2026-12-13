@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { oneWay, threshold, tornado, twoWay, widestStrategy } from '../engine/sensitivity'
+import { changeFromBase, oneWay, threshold, tornado, twoWay, widestStrategy } from '../engine/sensitivity'
 import { evppiBinned, strategyNmbTable, type PSASummary, type PSATrial } from '../engine/psa'
 import { biaOneWay, runBia } from '../engine/bia'
 import { markovToDiagram } from '../engine/diagram'
@@ -451,6 +451,10 @@ export function SensitivityView() {
   const focus = strategies.find((strategy) => strategy.id === (strategyId || strategies[0]?.id))
   const base = !focus ? 0 : outcome === 'cost' ? focus.cost : outcome === 'effect' ? focus.effect : outcome === 'icer' ? (focus.icer ?? 0) : focus.nmb
   const formatOutcome = (value: number) => (outcome === 'effect' ? formatNum(value, prefs.decimals, lang) : formatMoney(value, prefs.currencySymbol, 0, lang))
+  const delta = changeFromBase(line, Object.fromEntries(strategies.map((strategy) => {
+    const value = outcome === 'cost' ? strategy.cost : outcome === 'effect' ? strategy.effect : outcome === 'icer' ? (strategy.icer ?? 0) : strategy.nmb
+    return [strategy.id, value]
+  })))
   if (!variables.length) {
     return (
       <div className="solo-view">
@@ -484,10 +488,11 @@ export function SensitivityView() {
       <ChartFrame title={t(lang, 'oneWay')} filename={lang === 'es' ? 'una-via' : 'one-way'} note={t(lang, 'oneWayNote')}>
         {line.length ? (
           <LineChart
+            markZero
             series={strategies.map((strategy, index) => ({
               name: strategy.name,
               color: strategyColor(index),
-              points: line.map((point) => ({ x: point.x, y: point.values[strategy.id] ?? 0 })),
+              points: delta.map((point) => ({ x: point.x, y: point.values[strategy.id] ?? 0 })),
             }))}
             yFormat={formatOutcome}
           />
@@ -512,7 +517,15 @@ export function SensitivityView() {
       {heat.length > 0 && second && (
         <div className="chart-card" style={{ marginTop: 12 }}>
           <h3>{t(lang, 'twoWay')}: {selected?.name} × {second.name}</h3>
-          <HeatGrid cells={heat} colorOf={(id) => strategyColor(strategies.findIndex((item) => item.id === id))} />
+          <HeatGrid
+            cells={heat}
+            colorOf={(id) => strategyColor(strategies.findIndex((item) => item.id === id))}
+            xLabel={selected?.name ?? ''}
+            yLabel={second.name}
+            formatX={(value) => formatNum(value, value >= 100 ? 0 : 2, lang)}
+            formatY={(value) => formatNum(value, value >= 100 ? 0 : 2, lang)}
+            lowToHigh={t(lang, 'lowToHigh')}
+          />
           <p className="legend-row">
             {strategies.map((item, index) => (
               <span key={item.id}><i style={{ background: strategyColor(index) }} />{item.name}</span>

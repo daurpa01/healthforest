@@ -55,6 +55,14 @@ export function tornado(model: HealthModel, outcome: OutcomeKind, strategyId?: s
   return bars.sort((a, b) => b.swing - a.swing)
 }
 
+/** Outcome minus its value in the base case, so a flat line means the variable does not matter. */
+export function changeFromBase(points: OneWayPoint[], baseline: Record<string, number>): OneWayPoint[] {
+  return points.map((point) => ({
+    x: point.x,
+    values: Object.fromEntries(Object.entries(point.values).map(([id, value]) => [id, value - (baseline[id] ?? 0)])),
+  }))
+}
+
 /** Strategy whose result moves the most across the variable ranges. Tornado charts should open on this one. */
 export function widestStrategy(model: HealthModel, outcome: OutcomeKind): string | undefined {
   const strategies = analyzeCea(rollback(model).strategies, model.preferences).strategies
