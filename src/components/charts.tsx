@@ -246,10 +246,10 @@ export function LineChart({
       ))}
       <line x1={pad.l} y1={pad.t} x2={pad.l} y2={h - pad.b} stroke="currentColor" opacity="0.35" />
       <line x1={pad.l} y1={h - pad.b} x2={w - pad.r} y2={h - pad.b} stroke="currentColor" opacity="0.35" />
-      {markZero && <line x1={pad.l} y1={Y(0)} x2={w - pad.r} y2={Y(0)} stroke="currentColor" strokeDasharray="4 3" opacity="0.45" />}
       {series.map((item) => (
         <polyline key={item.name} fill="none" stroke={item.color} strokeWidth="2" points={item.points.map((point) => `${X(point.x)},${Y(point.y)}`).join(' ')} />
       ))}
+      {markZero && <line x1={pad.l} y1={Y(0)} x2={w - pad.r} y2={Y(0)} stroke="currentColor" strokeDasharray="5 4" strokeWidth="1.4" />}
       <text x={pad.l - 8} y={pad.t + 4} textAnchor="end" fontSize="11" fill="currentColor">{yFormat(y1)}</text>
       <text x={pad.l - 8} y={h - pad.b} textAnchor="end" fontSize="11" fill="currentColor">{yFormat(y0)}</text>
     </svg>
