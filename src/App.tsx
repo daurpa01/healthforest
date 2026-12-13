@@ -5,6 +5,7 @@ import { normalizeModel } from './model/defaults'
 import { readTree, writeTree } from './model/treeops'
 import { StoreProvider, useApp, type View } from './model/store'
 import { downloadBlob, svgToPdf, svgToPng } from './export'
+import { isEngineError } from './engine/errors'
 import { t, tError } from './i18n'
 import { TreeCanvas } from './components/TreeCanvas'
 import { DataPanel, Inspector, Outline } from './components/panels'
@@ -74,7 +75,7 @@ function Shell() {
         </button>
         <nav>
           {views.map((view) => (
-            <button key={view.id} className={app.view === view.id ? 'active' : ''} onClick={() => app.setView(view.id)} title={view.label}>
+            <button key={view.id} className={app.view === view.id ? 'active' : ''} onClick={() => app.setView(view.id)} title={view.label} aria-current={app.view === view.id ? 'page' : undefined}>
               <span aria-hidden="true">{view.icon}</span>
               {view.label}
             </button>
@@ -119,7 +120,8 @@ function Shell() {
                 app.load(model)
               } else app.load(normalizeModel(JSON.parse(text)))
             } catch (error) {
-              window.alert(error instanceof Error ? error.message : 'archivo')
+              const detail = error instanceof Error ? error.message : ''
+              window.alert(isEngineError(error) ? tError(lang, error.code, error.detail ?? '') : tError(lang, 'file-open', detail))
             }
           }} />
         </header>

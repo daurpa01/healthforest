@@ -1,10 +1,53 @@
+import { useRef, type ReactNode } from 'react'
 import type { CeaResult } from '../engine/cea'
 import type { PSASummary } from '../engine/psa'
+import { downloadBlob, svgToPng } from '../export'
 
 const palette = ['#1f6b4c', '#1e4d7b', '#b5811a', '#8d3b2c', '#3c4f8a', '#6d4c7d', '#2f6f62', '#8a5a2a']
+const inkGreen = '#1f7a56'
+const inkBlue = '#1e4d7b'
+const inkGold = '#b5811a'
 
 export function strategyColor(index: number): string {
   return palette[index % palette.length]
+}
+
+export function ChartFrame({
+  title,
+  filename,
+  note,
+  children,
+}: {
+  title: string
+  filename: string
+  note?: string
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const save = (kind: 'svg' | 'png') => {
+    const svg = ref.current?.querySelector('svg')
+    if (!(svg instanceof SVGSVGElement)) return
+    if (kind === 'svg') {
+      const clone = svg.cloneNode(true) as SVGSVGElement
+      if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+      downloadBlob(`${filename}.svg`, new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml' }))
+      return
+    }
+    void svgToPng(svg, 2).then((blob) => downloadBlob(`${filename}.png`, blob))
+  }
+  return (
+    <section className="chart-card">
+      <div className="chart-head">
+        <h3>{title}</h3>
+        <div className="btn-row">
+          <button type="button" className="btn btn-tiny" onClick={() => save('svg')}>SVG</button>
+          <button type="button" className="btn btn-tiny" onClick={() => save('png')}>PNG</button>
+        </div>
+      </div>
+      <div ref={ref}>{children}</div>
+      {note ? <p className="help chart-note">{note}</p> : null}
+    </section>
+  )
 }
 
 export function FrontierChart({
@@ -14,6 +57,8 @@ export function FrontierChart({
   formatY,
   xLabel = 'Efecto',
   yLabel = 'Costo',
+  wtpLabel = 'Umbral',
+  labels,
 }: {
   cea: CeaResult
   wtp: number
@@ -21,16 +66,19 @@ export function FrontierChart({
   formatY: (n: number) => string
   xLabel?: string
   yLabel?: string
+  wtpLabel?: string
+  labels?: { frontier: string; dominated: string; extended: string; optimal: string }
 }) {
   const rows = cea.strategies
   if (!rows.length) return null
-  const pad = { l: 78, r: 28, t: 22, b: 46 }
-  const w = 640
-  const h = 380
+  const legend = legendItems(rows, labels)
+  const pad = { l: 92, r: 28, t: 28, b: 52 + (legend.length ? 22 : 0) }
+  const w = 720
+  const h = 420
   const [x0, x1] = paddedDomain(rows.map((row) => row.effect))
   const [y0, y1] = paddedDomain(rows.map((row) => row.cost))
-  const X = (x: number) => pad.l + ((x - x0) / (x1 - x0)) * (w - pad.l - pad.r)
-  const Y = (y: number) => h - pad.b - ((y - y0) / (y1 - y0)) * (h - pad.t - pad.b)
+  const X = (x: number) => pad.l + ((x - x0) / (x1 - x0 || 1)) * (w - pad.l - pad.r)
+  const Y = (y: number) => h - pad.b - ((y - y0) / (y1 - y0 || 1)) * (h - pad.t - pad.b)
   const frontier = cea.frontierIds
     .map((id) => rows.find((row) => row.id === id))
     .filter((row): row is (typeof rows)[number] => Boolean(row))
@@ -39,43 +87,93 @@ export function FrontierChart({
   const yTicks = tickValues(y0, y1, 4)
   const wtpLine = optimal ? clipSegment(x0, y0, x1, y1, optimal.effect, optimal.cost, wtp) : null
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} role="img" className="plot">
+    <svg viewBox={`0 0 ${w} ${h}`} role="img" className="plot" style={{ fontFamily: 'var(--font, sans-serif)' }}>
+      <text x={pad.l} y={16} fontSize="12" fill="currentColor">{yLabel}</text>
       {yTicks.map((tick) => (
         <g key={`y${tick}`}>
           <line x1={pad.l} y1={Y(tick)} x2={w - pad.r} y2={Y(tick)} stroke="currentColor" opacity="0.12" />
-          <text x={pad.l - 8} y={Y(tick) + 4} textAnchor="end" fontSize="11" fill="currentColor">
-            {formatY(tick)}
-          </text>
+          <text x={pad.l - 8} y={Y(tick) + 4} textAnchor="end" fontSize="11" fill="currentColor">{formatY(tick)}</text>
         </g>
       ))}
       {xTicks.map((tick) => (
-        <text key={`x${tick}`} x={X(tick)} y={h - pad.b + 16} textAnchor="middle" fontSize="11" fill="currentColor">
-          {formatX(tick)}
-        </text>
+        <text key={`x${tick}`} x={X(tick)} y={h - pad.b + 18} textAnchor="middle" fontSize="11" fill="currentColor">{formatX(tick)}</text>
       ))}
       <line x1={pad.l} y1={pad.t} x2={pad.l} y2={h - pad.b} stroke="currentColor" opacity="0.45" />
       <line x1={pad.l} y1={h - pad.b} x2={w - pad.r} y2={h - pad.b} stroke="currentColor" opacity="0.45" />
-      <text x={16} y={18} fontSize="11" fill="currentColor">{yLabel}</text>
-      <text x={w - pad.r} y={h - 8} textAnchor="end" fontSize="11" fill="currentColor">{xLabel}</text>
+      <text x={w - pad.r} y={h - pad.b + 34} textAnchor="end" fontSize="12" fill="currentColor">{xLabel}</text>
       {wtpLine && (
-        <line x1={X(wtpLine[0])} y1={Y(wtpLine[1])} x2={X(wtpLine[2])} y2={Y(wtpLine[3])} stroke="#b5811a" strokeDasharray="5 4" />
+        <g>
+          <line x1={X(wtpLine[0])} y1={Y(wtpLine[1])} x2={X(wtpLine[2])} y2={Y(wtpLine[3])} stroke={inkGold} strokeDasharray="5 4" />
+          <text x={(X(wtpLine[0]) + X(wtpLine[2])) / 2} y={(Y(wtpLine[1]) + Y(wtpLine[3])) / 2 - 6} textAnchor="middle" fontSize="11" fill={inkGold}>{wtpLabel}</text>
+        </g>
       )}
-      <polyline fill="none" stroke="#1f6b4c" strokeWidth="2.2" points={frontier.map((row) => `${X(row.effect)},${Y(row.cost)}`).join(' ')} />
+      {frontier.length > 1 && (
+        <polyline fill="none" stroke={inkGreen} strokeWidth="2.4" points={frontier.map((row) => `${X(row.effect)},${Y(row.cost)}`).join(' ')} />
+      )}
       {rows.map((row, index) => {
         const px = X(row.effect)
         const py = Y(row.cost)
-        const labelLeft = px > w - 110
+        const color = strategyColor(index)
+        const labelLeft = px > w - 140
         return (
           <g key={row.id}>
-            <circle cx={px} cy={py} r={row.id === cea.optimalId ? 6.5 : 5} fill={row.onFrontier ? strategyColor(index) : 'transparent'} stroke={strategyColor(index)} strokeWidth="2" />
-            <text x={labelLeft ? px - 8 : px + 8} y={py - 8} textAnchor={labelLeft ? 'end' : 'start'} fontSize="11" fill="currentColor">
-              {row.name}
-            </text>
+            <StrategyMark row={row} cx={px} cy={py} color={color} optimal={row.id === cea.optimalId} />
+            <text x={labelLeft ? px - 12 : px + 12} y={py - 10} textAnchor={labelLeft ? 'end' : 'start'} fontSize="12" fill="currentColor">{row.name}</text>
           </g>
         )
       })}
+      {legend.map((item, index) => (
+        <g key={item.key} transform={`translate(${pad.l + index * 150}, ${h - 16})`}>
+          <LegendSwatch kind={item.key} />
+          <text x={16} y={4} fontSize="11" fill="currentColor">{item.label}</text>
+        </g>
+      ))}
     </svg>
   )
+}
+
+function StrategyMark({
+  row,
+  cx,
+  cy,
+  color,
+  optimal,
+}: {
+  row: CeaResult['strategies'][number]
+  cx: number
+  cy: number
+  color: string
+  optimal: boolean
+}) {
+  if (row.status === 'extended') {
+    return <polygon points={`${cx},${cy - 7} ${cx + 7},${cy} ${cx},${cy + 7} ${cx - 7},${cy}`} fill="none" stroke={color} strokeWidth="2" />
+  }
+  return (
+    <g>
+      {optimal && <circle cx={cx} cy={cy} r="11" fill="none" stroke={inkGold} strokeWidth="2" />}
+      <circle cx={cx} cy={cy} r={optimal ? 5.5 : 5} fill={row.onFrontier ? color : 'transparent'} stroke={color} strokeWidth="2" />
+    </g>
+  )
+}
+
+function LegendSwatch({ kind }: { kind: string }) {
+  if (kind === 'extended') return <polygon points="6,0 12,6 6,12 0,6" fill="none" stroke={inkBlue} strokeWidth="1.6" transform="translate(0,-6)" />
+  if (kind === 'optimal') return <circle cx="6" cy="0" r="5.5" fill="none" stroke={inkGold} strokeWidth="2" />
+  if (kind === 'dominated') return <circle cx="6" cy="0" r="4.5" fill="none" stroke={inkBlue} strokeWidth="1.8" />
+  return <circle cx="6" cy="0" r="4.5" fill={inkGreen} />
+}
+
+function legendItems(
+  rows: CeaResult['strategies'],
+  labels?: { frontier: string; dominated: string; extended: string; optimal: string },
+): { key: string; label: string }[] {
+  const text = labels ?? { frontier: 'Frontera', dominated: 'Dominada', extended: 'Extendida', optimal: 'Óptima' }
+  const items: { key: string; label: string }[] = []
+  if (rows.some((row) => row.onFrontier)) items.push({ key: 'frontier', label: text.frontier })
+  if (rows.some((row) => row.status === 'strong')) items.push({ key: 'dominated', label: text.dominated })
+  if (rows.some((row) => row.status === 'extended')) items.push({ key: 'extended', label: text.extended })
+  if (rows.some((row) => row.onFrontier)) items.push({ key: 'optimal', label: text.optimal })
+  return items
 }
 
 function paddedDomain(values: number[]): [number, number] {
@@ -95,8 +193,7 @@ function tickValues(lo: number, hi: number, count: number): number[] {
 /** Segment of the willingness-to-pay line through (effect, cost) that stays inside the plot. */
 function clipSegment(x0: number, y0: number, x1: number, y1: number, effect: number, cost: number, wtp: number): [number, number, number, number] | null {
   const points: Array<[number, number]> = []
-  const candidates = [x0, x1]
-  for (const x of candidates) {
+  for (const x of [x0, x1]) {
     const y = cost + wtp * (x - effect)
     if (y >= y0 - 1e-9 && y <= y1 + 1e-9) points.push([x, Math.min(y1, Math.max(y0, y))])
   }
@@ -105,8 +202,9 @@ function clipSegment(x0: number, y0: number, x1: number, y1: number, effect: num
     const x = effect + (y - cost) / wtp
     if (x >= x0 - 1e-9 && x <= x1 + 1e-9) points.push([Math.min(x1, Math.max(x0, x)), y])
   }
-  if (points.length < 2) return null
-  return [points[0][0], points[0][1], points[points.length - 1][0], points[points.length - 1][1]]
+  const unique = points.filter((point, index) => points.findIndex((other) => Math.abs(other[0] - point[0]) < 1e-6 && Math.abs(other[1] - point[1]) < 1e-6) === index)
+  if (unique.length < 2) return null
+  return [unique[0][0], unique[0][1], unique[unique.length - 1][0], unique[unique.length - 1][1]]
 }
 
 export function LineChart({
@@ -118,9 +216,9 @@ export function LineChart({
 }) {
   const all = series.flatMap((item) => item.points)
   if (!all.length) return null
-  const w = 560
-  const h = 280
-  const pad = { l: 52, r: 12, t: 16, b: 28 }
+  const w = 640
+  const h = 300
+  const pad = { l: 64, r: 16, t: 28, b: 28 }
   const xs = all.map((point) => point.x)
   const ys = all.map((point) => point.y)
   const x0 = Math.min(...xs)
@@ -129,44 +227,78 @@ export function LineChart({
   const y1 = Math.max(...ys)
   const X = (x: number) => pad.l + ((x - x0) / (x1 - x0 || 1)) * (w - pad.l - pad.r)
   const Y = (y: number) => h - pad.b - ((y - y0) / (y1 - y0 || 1)) * (h - pad.t - pad.b)
+  const slot = Math.min(150, (w - pad.l - pad.r) / Math.max(1, series.length))
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="plot">
+    <svg viewBox={`0 0 ${w} ${h}`} className="plot" role="img" style={{ fontFamily: 'var(--font, sans-serif)' }}>
+      {series.map((item, index) => (
+        <text key={item.name} x={pad.l + index * slot} y={16} fontSize="11" fill={item.color}>{item.name}</text>
+      ))}
+      <line x1={pad.l} y1={pad.t} x2={pad.l} y2={h - pad.b} stroke="currentColor" opacity="0.35" />
+      <line x1={pad.l} y1={h - pad.b} x2={w - pad.r} y2={h - pad.b} stroke="currentColor" opacity="0.35" />
       {series.map((item) => (
         <polyline key={item.name} fill="none" stroke={item.color} strokeWidth="2" points={item.points.map((point) => `${X(point.x)},${Y(point.y)}`).join(' ')} />
       ))}
-      <text x={8} y={18} fontSize="11">
-        {yFormat(y1)}
-      </text>
-      <text x={8} y={h - 32} fontSize="11">
-        {yFormat(y0)}
-      </text>
+      <text x={pad.l - 8} y={pad.t + 4} textAnchor="end" fontSize="11" fill="currentColor">{yFormat(y1)}</text>
+      <text x={pad.l - 8} y={h - pad.b} textAnchor="end" fontSize="11" fill="currentColor">{yFormat(y0)}</text>
     </svg>
   )
 }
 
-export function TornadoChart({ bars, format }: { bars: { label: string; low: number; high: number }[]; format: (n: number) => string }) {
+export function TornadoChart({
+  bars,
+  base = 0,
+  format,
+  lowLabel = 'Valor bajo',
+  highLabel = 'Valor alto',
+  baseLabel = 'Caso base',
+}: {
+  bars: { label: string; low: number; high: number }[]
+  base?: number
+  format: (n: number) => string
+  lowLabel?: string
+  highLabel?: string
+  baseLabel?: string
+}) {
   if (!bars.length) return null
-  const base = 0
   const extent = Math.max(...bars.flatMap((bar) => [Math.abs(bar.low - base), Math.abs(bar.high - base)]), 1)
-  const w = 560
-  const rowH = 28
-  const h = bars.length * rowH + 16
-  const mid = w / 2
+  const lo = base - extent * 1.08
+  const hi = base + extent * 1.08
+  const w = 760
+  const labelW = 168
+  const right = 12
+  const rowH = 32
+  const top = 28
+  const h = top + bars.length * rowH + 8
+  const X = (value: number) => labelW + ((value - lo) / (hi - lo)) * (w - labelW - right)
+  const mid = X(base)
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="plot">
+    <svg viewBox={`0 0 ${w} ${h}`} className="plot" role="img" style={{ fontFamily: 'var(--font, sans-serif)' }}>
+      <text x={labelW} y={16} fontSize="11" fill={inkBlue}>{lowLabel}</text>
+      <text x={mid + 6} y={16} fontSize="11" fill="currentColor">{baseLabel}</text>
+      <text x={w - right} y={16} textAnchor="end" fontSize="11" fill={inkGreen}>{highLabel}</text>
+      <line x1={mid} y1={22} x2={mid} y2={h - 6} stroke="currentColor" strokeDasharray="3 3" opacity="0.55" />
       {bars.map((bar, index) => {
-        const y = 12 + index * rowH
-        const x1 = mid + ((Math.min(bar.low, bar.high) - base) / (2 * extent)) * (w - 160)
-        const x2 = mid + ((Math.max(bar.low, bar.high) - base) / (2 * extent)) * (w - 160)
+        const y = top + index * rowH + 6
+        const segments = [
+          { end: bar.low, color: inkBlue },
+          { end: bar.high, color: inkGreen },
+        ].sort((a, b) => Math.abs(b.end - base) - Math.abs(a.end - base))
+        const shown = bar.label.length > 22 ? `${bar.label.slice(0, 21)}…` : bar.label
         return (
           <g key={bar.label}>
-            <text x={8} y={y + 12} fontSize="12">
-              {bar.label}
-            </text>
-            <rect x={Math.min(x1, x2)} y={y} width={Math.max(4, Math.abs(x2 - x1))} height={16} rx="4" fill={bar.low < bar.high ? '#1e4d7b' : '#a33b24'} opacity="0.85" />
-            <title>
-              {format(bar.low)} → {format(bar.high)}
-            </title>
+            <title>{`${bar.label}: ${format(bar.low)} → ${format(bar.high)}`}</title>
+            <text x={8} y={y + 11} fontSize="12" fill="currentColor">{shown}</text>
+            {segments.map((segment) => (
+              <rect
+                key={segment.color}
+                x={Math.min(mid, X(segment.end))}
+                y={y}
+                width={Math.max(2, Math.abs(X(segment.end) - mid))}
+                height={14}
+                rx="2"
+                fill={segment.color}
+              />
+            ))}
           </g>
         )
       })}
@@ -224,9 +356,7 @@ export function StackedArea({
         const top = base.map((value, index) => value + (item.values[index] ?? 0))
         const d = [
           ...top.map((value, index) => `${index === 0 ? 'M' : 'L'} ${X(index)} ${Y(value)}`),
-          ...base
-            .map((value, index) => `L ${X(index)} ${Y(value)}`)
-            .reverse(),
+          ...base.map((value, index) => `L ${X(index)} ${Y(value)}`).reverse(),
           'Z',
         ].join(' ')
         base = top
@@ -240,45 +370,123 @@ export function ScatterPlane({
   summary,
   wtp,
   colors,
+  names = {},
+  xLabel = 'Δ efecto',
+  yLabel = 'Δ costo',
 }: {
   summary: PSASummary
   wtp: number
   colors: Record<string, string>
+  names?: Record<string, string>
+  xLabel?: string
+  yLabel?: string
 }) {
   const points = summary.scatter
   if (!points.length) return null
-  const w = 560
-  const h = 320
-  const pad = 36
-  const xs = points.map((point) => point.incrementalEffect)
-  const ys = points.map((point) => point.incrementalCost)
-  const span = Math.max(...xs.map(Math.abs), ...ys.map(Math.abs), 1) * 1.15
-  const X = (x: number) => w / 2 + (x / span) * (w / 2 - pad)
-  const Y = (y: number) => h / 2 - (y / span) * (h / 2 - pad)
+  const ids = [...new Set(points.map((point) => point.strategyId))]
+  const w = 640
+  const h = 380
+  const pad = { l: 56, r: 18, t: 22, b: 48 + Math.ceil(ids.length / 3) * 16 }
+  const span = Math.max(...points.map((point) => Math.abs(point.incrementalEffect)), ...points.map((point) => Math.abs(point.incrementalCost)), 1) * 1.15
+  const X = (x: number) => w / 2 + (x / span) * (w / 2 - pad.r)
+  const Y = (y: number) => (h - pad.b + pad.t) / 2 - (y / span) * ((h - pad.b - pad.t) / 2)
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="plot">
-      <line x1={pad} y1={h / 2} x2={w - pad} y2={h / 2} stroke="currentColor" opacity="0.3" />
-      <line x1={w / 2} y1={pad} x2={w / 2} y2={h - pad} stroke="currentColor" opacity="0.3" />
-      <line x1={X(-span)} y1={Y(-wtp * span)} x2={X(span)} y2={Y(wtp * span)} stroke="#b5811a" strokeDasharray="4 4" />
+    <svg viewBox={`0 0 ${w} ${h}`} className="plot" role="img" style={{ fontFamily: 'var(--font, sans-serif)' }}>
+      <text x={pad.l} y={16} fontSize="12" fill="currentColor">{yLabel}</text>
+      <text x={w - pad.r} y={h - pad.b + 28} textAnchor="end" fontSize="12" fill="currentColor">{xLabel}</text>
+      <line x1={pad.l} y1={Y(0)} x2={w - pad.r} y2={Y(0)} stroke="currentColor" opacity="0.3" />
+      <line x1={X(0)} y1={pad.t} x2={X(0)} y2={h - pad.b} stroke="currentColor" opacity="0.3" />
+      <line x1={X(-span)} y1={Y(-wtp * span)} x2={X(span)} y2={Y(wtp * span)} stroke={inkGold} strokeDasharray="4 4" />
       {points.map((point, index) => (
-        <circle key={index} cx={X(point.incrementalEffect)} cy={Y(point.incrementalCost)} r="2.2" fill={colors[point.strategyId] ?? '#1f6b4c'} opacity="0.55" />
+        <circle key={index} cx={X(point.incrementalEffect)} cy={Y(point.incrementalCost)} r="2.4" fill={colors[point.strategyId] ?? inkGreen} opacity="0.55" />
+      ))}
+      {ids.map((id, index) => (
+        <g key={id} transform={`translate(${pad.l + (index % 3) * 190}, ${h - 18 - (Math.ceil(ids.length / 3) - 1 - Math.floor(index / 3)) * 16})`}>
+          <circle cx="0" cy="-3" r="4" fill={colors[id] ?? inkGreen} />
+          <text x="10" y="0" fontSize="11" fill="currentColor">{names[id] ?? id}</text>
+        </g>
       ))}
     </svg>
   )
 }
 
-export function CeacChart({ summary, names }: { summary: PSASummary; names: Record<string, string> }) {
-  const series = Object.keys(summary.ceac[0]?.probability ?? {}).map((id, index) => ({
+export function CeacChart({
+  summary,
+  names,
+  wtp,
+  formatX,
+  ceafLabel = 'CEAF',
+  wtpLabel = 'Umbral',
+}: {
+  summary: PSASummary
+  names: Record<string, string>
+  wtp?: number
+  formatX?: (n: number) => string
+  ceafLabel?: string
+  wtpLabel?: string
+}) {
+  const ids = Object.keys(summary.ceac[0]?.probability ?? {})
+  if (!ids.length || !summary.ceac.length) return null
+  const series = ids.map((id, index) => ({
+    id,
     name: names[id] ?? id,
     color: strategyColor(index),
     points: summary.ceac.map((row) => ({ x: row.wtp, y: row.probability[id] ?? 0 })),
   }))
-  series.push({
-    name: 'CEAF',
-    color: '#111111',
-    points: summary.ceaf.map((row) => ({ x: row.wtp, y: row.probability })),
-  })
-  return <LineChart series={series} yFormat={(value) => `${Math.round(value * 100)}%`} />
+  const legendCount = series.length + 1
+  const legendRows = Math.ceil(legendCount / 3)
+  const w = 720
+  const h = 360 + legendRows * 4
+  const pad = { l: 52, r: 18, t: 16, b: 46 + legendRows * 18 }
+  const xs = summary.ceac.map((row) => row.wtp)
+  const x0 = Math.min(...xs)
+  const x1 = Math.max(...xs)
+  const X = (x: number) => pad.l + ((x - x0) / (x1 - x0 || 1)) * (w - pad.l - pad.r)
+  const Y = (y: number) => h - pad.b - y * (h - pad.t - pad.b)
+  const fmt = formatX ?? ((value: number) => String(Math.round(value)))
+  const yTicks = [0, 0.25, 0.5, 0.75, 1]
+  const xTicks = tickValues(x0, x1, 5)
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="plot" role="img" style={{ fontFamily: 'var(--font, sans-serif)' }}>
+      {yTicks.map((tick) => (
+        <g key={tick}>
+          <line x1={pad.l} y1={Y(tick)} x2={w - pad.r} y2={Y(tick)} stroke="currentColor" opacity="0.12" />
+          <text x={pad.l - 8} y={Y(tick) + 4} textAnchor="end" fontSize="11" fill="currentColor">{`${Math.round(tick * 100)}%`}</text>
+        </g>
+      ))}
+      {xTicks.map((tick) => (
+        <text key={tick} x={X(tick)} y={h - pad.b + 16} textAnchor="middle" fontSize="11" fill="currentColor">{fmt(tick)}</text>
+      ))}
+      <line x1={pad.l} y1={pad.t} x2={pad.l} y2={h - pad.b} stroke="currentColor" opacity="0.45" />
+      <line x1={pad.l} y1={h - pad.b} x2={w - pad.r} y2={h - pad.b} stroke="currentColor" opacity="0.45" />
+      {wtp !== undefined && wtp >= x0 && wtp <= x1 && (
+        <g>
+          <line x1={X(wtp)} y1={pad.t} x2={X(wtp)} y2={h - pad.b} stroke={inkGold} strokeDasharray="4 3" />
+          <text x={X(wtp) + 4} y={pad.t + 12} fontSize="11" fill={inkGold}>{wtpLabel}</text>
+        </g>
+      )}
+      {series.map((item) => (
+        <polyline key={item.id} fill="none" stroke={item.color} strokeWidth="2.2" points={item.points.map((point) => `${X(point.x)},${Y(point.y)}`).join(' ')} />
+      ))}
+      <polyline
+        fill="none"
+        stroke="#1a2420"
+        strokeWidth="1.6"
+        strokeDasharray="5 3"
+        points={summary.ceaf.map((row) => `${X(row.wtp)},${Y(row.probability)}`).join(' ')}
+      />
+      {series.map((item, index) => (
+        <g key={item.id} transform={`translate(${pad.l + (index % 3) * 220}, ${h - 16 - (legendRows - 1 - Math.floor(index / 3)) * 18})`}>
+          <line x1="0" y1="-4" x2="16" y2="-4" stroke={item.color} strokeWidth="2.4" />
+          <text x="22" y="0" fontSize="11" fill="currentColor">{item.name}</text>
+        </g>
+      ))}
+      <g transform={`translate(${pad.l + (series.length % 3) * 220}, ${h - 16 - (legendRows - 1 - Math.floor(series.length / 3)) * 18})`}>
+        <line x1="0" y1="-4" x2="16" y2="-4" stroke="#1a2420" strokeWidth="1.6" strokeDasharray="4 2" />
+        <text x="22" y="0" fontSize="11" fill="currentColor">{ceafLabel}</text>
+      </g>
+    </svg>
+  )
 }
 
 export function GroupedBars({
@@ -303,19 +511,13 @@ export function GroupedBars({
     <svg viewBox={`0 0 ${w} ${h}`} className="plot">
       {categories.map((category, index) => (
         <g key={category}>
-          <rect x={28 + index * slot} y={h - 24 - H(a[index] ?? 0)} width={slot * 0.32} height={H(a[index] ?? 0)} fill="#1e4d7b" rx="3" />
-          <rect x={28 + index * slot + slot * 0.34} y={h - 24 - H(b[index] ?? 0)} width={slot * 0.32} height={H(b[index] ?? 0)} fill="#1f6b4c" rx="3" />
-          <text x={28 + index * slot} y={h - 8} fontSize="11">
-            {category}
-          </text>
+          <rect x={28 + index * slot} y={h - 24 - H(a[index] ?? 0)} width={slot * 0.32} height={H(a[index] ?? 0)} fill={inkBlue} rx="3" />
+          <rect x={28 + index * slot + slot * 0.34} y={h - 24 - H(b[index] ?? 0)} width={slot * 0.32} height={H(b[index] ?? 0)} fill={inkGreen} rx="3" />
+          <text x={28 + index * slot} y={h - 8} fontSize="11">{category}</text>
         </g>
       ))}
-      <text x={8} y={14} fontSize="11" fill="#1e4d7b">
-        {aLabel}
-      </text>
-      <text x={120} y={14} fontSize="11" fill="#1f6b4c">
-        {bLabel}
-      </text>
+      <text x={8} y={14} fontSize="11" fill={inkBlue}>{aLabel}</text>
+      <text x={120} y={14} fontSize="11" fill={inkGreen}>{bLabel}</text>
     </svg>
   )
 }
