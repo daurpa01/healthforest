@@ -14,16 +14,25 @@ export function toCsv(rows: Record<string, unknown>[], lang: Lang): string {
   const headers = [...new Set(rows.flatMap((row) => Object.keys(row)))]
   const lines = [headers.join(sep)]
   for (const row of rows) {
-    lines.push(headers.map((header) => cell(row[header], sep)).join(sep))
+    lines.push(headers.map((header) => cell(row[header], sep, lang)).join(sep))
   }
   return `\uFEFF${lines.join('\n')}`
 }
 
-function cell(value: unknown, sep: string): string {
+function cell(value: unknown, sep: string, lang: Lang): string {
   if (value === null || value === undefined) return ''
-  const text = String(value)
+  const text = typeof value === 'number' ? formatCsvNumber(value, lang) : String(value)
   if (text.includes(sep) || text.includes('"') || text.includes('\n')) return `"${text.replaceAll('"', '""')}"`
   return text
+}
+
+/** Spanish Excel wants a comma decimal and a period for thousands. The column separator is already a semicolon. */
+function formatCsvNumber(value: number, lang: Lang): string {
+  if (!Number.isFinite(value)) return ''
+  return new Intl.NumberFormat(lang === 'es' ? 'es-CO' : 'en-US', {
+    maximumFractionDigits: 6,
+    useGrouping: true,
+  }).format(value)
 }
 
 export async function svgToPng(svg: SVGSVGElement, scale = 2): Promise<Blob> {
@@ -33,6 +42,8 @@ export async function svgToPng(svg: SVGSVGElement, scale = 2): Promise<Blob> {
   const height = box?.height || svg.clientHeight || 800
   clone.setAttribute('width', String(width))
   clone.setAttribute('height', String(height))
+  clone.style.color = '#1a2420'
+  clone.style.background = '#ffffff'
   const xml = new XMLSerializer().serializeToString(clone)
   const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }))
   try {
