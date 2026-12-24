@@ -9,7 +9,7 @@ import { runPartsa } from '../engine/partsa'
 import type { MicroResult } from '../engine/microsim'
 import { useApp } from '../model/store'
 import { downloadBlob, toCsv } from '../export'
-import { formatIcer, formatMoney, formatNum } from '../format'
+import { formatIcer, formatMoney, formatNum, formatProb } from '../format'
 import { t, tError } from '../i18n'
 import { readCea, readingSentence } from '../engine/narrative'
 import { ChartFrame, CeacChart, FrontierChart, GroupedBars, HeatGrid, LineChart, ScatterPlane, StackedArea, TornadoChart, strategyColor } from './charts'
@@ -153,6 +153,11 @@ export function ResultsView() {
           wtpLabel={t(lang, 'wtp')}
           labels={{ frontier: t(lang, 'onFrontier'), dominated: t(lang, 'dominated'), extended: t(lang, 'extended'), optimal: t(lang, 'optimalShort') }}
         />
+        <p className="legend-row">
+          {cea.strategies.map((row, index) => (
+            <span key={row.id}><i style={{ background: strategyColor(index) }} />{row.name}</span>
+          ))}
+        </p>
       </ChartFrame>
       <PathwayTable />
       {app.analysis.roll.warnings.length > 0 && (
@@ -346,8 +351,8 @@ function PathwayTable() {
         <tbody>
           {rows.map((row, index) => (
             <tr key={index}>
-              <td>{row.labels.join(' · ')}</td>
-              <td className="num">{formatNum(row.probability, 3, lang)}</td>
+              <td className="path-name" title={row.labels.join(' · ')}>{row.labels.join(' · ')}</td>
+              <td className="num" title={String(row.probability)}>{formatProb(row.probability, lang)}</td>
               <td className="num">{formatNum(row.payoffs.cost ?? 0, 2, lang)}</td>
               <td className="num">{formatNum(row.payoffs.effect ?? 0, 3, lang)}</td>
             </tr>

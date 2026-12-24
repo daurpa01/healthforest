@@ -40,6 +40,10 @@ describe('expresiones', () => {
     expect(evaluate('abs(-4)', scope)).toBe(4)
     expect(evaluate('a+b', scope)).toBe(7)
     expect(evaluate('10*(1+_stage)', scope)).toBe(30)
+    expect(evaluate('[1+2]*3', scope)).toBe(9)
+    expect(evaluate('[(1+2)]*3', scope)).toBe(9)
+    expect(evaluate('if[1>0, 5, 9]', scope)).toBe(5)
+    expect(evaluate('min[3, 1, 2]', scope)).toBe(1)
   })
 
   it('evalúa variables en orden y tablas', () => {

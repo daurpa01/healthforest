@@ -28,8 +28,8 @@ export function translateTreeAgeFormula(source: string): string {
   let depth = 0
   let out = ''
   for (const char of source.trim()) {
-    if (char === '(') depth += 1
-    if (char === ')') depth = Math.max(0, depth - 1)
+    if (char === '(' || char === '[') depth += 1
+    if (char === ')' || char === ']') depth = Math.max(0, depth - 1)
     out += char === ';' && depth > 0 ? ',' : char
   }
   return out.replace(/_STAGE\b/g, '_stage')
@@ -89,7 +89,8 @@ export function importTrex(xml: string, options: { name?: string } = {}): Health
   model.preferences.decimals = Number(preferences.get('forPayoff1evDecPlaces') ?? 2)
   const samples = Number(preferences.get('monteNumSamples') || preferences.get('monteNumTrials') || 0)
   if (samples > 0) model.preferences.psaTrials = samples
-  model.preferences.wtp = 5000
+  model.preferences.wtp = importedWtp(preferences, variables) ?? 5000
+  if (model.preferences.wtp > model.preferences.wtpMax) model.preferences.wtpMax = model.preferences.wtp
   model.preferences.referenceStrategyId = model.tree.branches[0]?.id
   const payoff2 = preferences.get('forPayoff2unitsText')
   if (payoff2 && payoff2 !== 'None') {
@@ -99,6 +100,18 @@ export function importTrex(xml: string, options: { name?: string } = {}): Health
   model.payoffs.find((item) => item.role === 'cost')!.label = 'Costo'
   void notes
   return model
+}
+
+/** TreeAge stores the cost-effectiveness threshold as willingnessToPay. A bare number is kept; a variable is resolved when its expression is numeric. */
+function importedWtp(preferences: Map<string, string>, variables: Variable[]): number | null {
+  const raw = preferences.get('willingnessToPay')?.trim()
+  if (!raw) return null
+  const direct = Number(raw)
+  if (Number.isFinite(direct)) return direct
+  const variable = variables.find((item) => item.name === raw)
+  if (!variable) return null
+  const nested = Number(variable.expression)
+  return Number.isFinite(nested) ? nested : null
 }
 
 export function trexNotes(xml: string): TrexImportNotes {

@@ -3,10 +3,10 @@ import type { CeaResult } from '../engine/cea'
 import type { PSASummary } from '../engine/psa'
 import { downloadBlob, svgToPng } from '../export'
 
-const palette = ['#1f6b4c', '#1e4d7b', '#b5811a', '#8d3b2c', '#3c4f8a', '#6d4c7d', '#2f6f62', '#8a5a2a']
-const inkGreen = '#1f7a56'
-const inkBlue = '#1e4d7b'
-const inkGold = '#b5811a'
+const palette = ['#206CEF', '#1F2AF0', '#581FF0', '#1FADF0', '#3d5a80', '#6F9EF0', '#0f6e8c', '#8a4b2f']
+const inkGreen = '#206CEF'
+const inkBlue = '#1F2AF0'
+const inkGold = '#581FF0'
 
 export function strategyColor(index: number): string {
   return palette[index % palette.length]
@@ -114,11 +114,24 @@ export function FrontierChart({
         const px = X(row.effect)
         const py = Y(row.cost)
         const color = strategyColor(index)
-        const labelLeft = px > w - 140
+        const short = row.name.length > 24 ? `${row.name.slice(0, 22)}…` : row.name
+        const width = short.length * 6.4
+        let anchor: 'start' | 'end' | 'middle' = 'start'
+        let tx = px + 12
+        if (tx + width > w - 10) {
+          anchor = 'end'
+          tx = px - 12
+        }
+        if (anchor === 'end' && tx - width < 10) {
+          anchor = 'middle'
+          tx = Math.min(w - 10 - width / 2, Math.max(10 + width / 2, px))
+        }
+        const ty = anchor === 'middle' ? py - 16 : py - 10
         return (
           <g key={row.id}>
+            <title>{row.name}</title>
             <StrategyMark row={row} cx={px} cy={py} color={color} optimal={row.id === cea.optimalId} />
-            <text x={labelLeft ? px - 12 : px + 12} y={py - 10} textAnchor={labelLeft ? 'end' : 'start'} fontSize="12" fill="currentColor">{row.name}</text>
+            <text x={tx} y={ty} textAnchor={anchor} fontSize="12" fill="currentColor">{short}</text>
           </g>
         )
       })}

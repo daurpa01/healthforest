@@ -29,7 +29,7 @@ export const NODE_RADIUS = 14
 
 export function layoutTree(
   tree: TreeNode,
-  graph: Pick<GraphStyle, 'rankSpacing' | 'nodeSpacing' | 'alignTerminals' | 'nodeScale' | 'show'>,
+  graph: Pick<GraphStyle, 'rankSpacing' | 'nodeSpacing' | 'alignTerminals' | 'nodeScale' | 'fontSize' | 'show'>,
   collapsed: Set<string> = new Set(),
   shift?: { id: string; dx: number; dy: number },
 ): Layout {
@@ -104,6 +104,7 @@ export function layoutTree(
     return { node: item.node, x: at.x, y: at.y, leaf: item.leaf }
   })
   separate(nodes, graph.nodeSpacing)
+  separateSiblingBands(tree, nodes, collapsed, graph)
 
   if (shift && (shift.dx !== 0 || shift.dy !== 0)) {
     const ids = new Set<string>()
@@ -146,6 +147,50 @@ export function layoutTree(
   const maxX = Math.max(...nodes.map((item) => item.x)) + 220
   const maxY = Math.max(...nodes.map((item) => item.y)) + 80
   return { nodes, edges, width: Math.max(240, maxX), height: Math.max(180, maxY) }
+}
+
+/** Vertical room a node needs for its symbol, its name above, and the expected value below. */
+export function nodeBand(item: Placed, graph: Pick<GraphStyle, 'nodeScale' | 'fontSize' | 'show'>): { top: number; bottom: number } {
+  const s = NODE_RADIUS * graph.nodeScale
+  const above = graph.show.nodeNames ? graph.fontSize + 12 : 6
+  const below = graph.show.expectedValue ? graph.fontSize + 18 : 8
+  return { top: item.y - s - above, bottom: item.y + s + below }
+}
+
+/** After the tidy pass, push a sibling subtree down if its labels would sit on the previous sibling. */
+function separateSiblingBands(
+  tree: TreeNode,
+  nodes: Placed[],
+  collapsed: Set<string>,
+  graph: Pick<GraphStyle, 'nodeScale' | 'fontSize' | 'show'>,
+) {
+  const byId = new Map(nodes.map((item) => [item.node.id, item]))
+  const members = (node: TreeNode, acc: Placed[] = []): Placed[] => {
+    const self = byId.get(node.id)
+    if (self) acc.push(self)
+    if (!collapsed.has(node.id)) for (const branch of node.branches) members(branch.child, acc)
+    return acc
+  }
+  const walk = (node: TreeNode) => {
+    if (collapsed.has(node.id)) return
+    for (const branch of node.branches) walk(branch.child)
+    let floor = Number.NEGATIVE_INFINITY
+    for (const branch of node.branches) {
+      const group = members(branch.child)
+      if (!group.length) continue
+      const top = Math.min(...group.map((item) => nodeBand(item, graph).top))
+      if (top < floor) {
+        const dy = floor - top
+        for (const item of group) {
+          if (item.node.x != null && item.node.y != null) continue
+          item.y += dy
+        }
+      }
+      const bottom = Math.max(...group.map((item) => nodeBand(item, graph).bottom))
+      floor = bottom + 14
+    }
+  }
+  walk(tree)
 }
 
 /** Push tidy-placed nodes down until their symbols no longer sit on each other. */

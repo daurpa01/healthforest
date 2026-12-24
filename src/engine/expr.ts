@@ -19,6 +19,10 @@ export interface EvalScope {
 }
 
 const OPS_CMP = new Set(['<', '>', '<=', '>=', '=', '==', '<>', '!='])
+const FUNCS = new Set([
+  'if', 'si', 'lookup', 'tabla', 'min', 'max', 'abs', 'sqrt', 'exp', 'ln', 'log', 'log10',
+  'round', 'floor', 'ceil', 'ceiling', 'pow', 'clamp', 'mod', 'discount', 'descuento', 'annuity', 'anualidad',
+])
 
 export function parseExpr(input: string): Expr {
   const parser = new Parser(input)
@@ -324,10 +328,11 @@ class Parser {
   }
   parsePrimary(): Expr {
     this.skip()
-    if (this.eat('(')) {
+    if (this.eat('(') || this.eat('[')) {
+      const close = this.s[this.i - 1] === '[' ? ']' : ')'
       const inner = this.parseOr()
       this.skip()
-      if (!this.eat(')')) throw new EngineError('syntax', ')')
+      if (!this.eat(close)) throw new EngineError('syntax', close)
       return inner
     }
     if (this.eat('#')) return { t: 'hash' }
@@ -336,15 +341,18 @@ class Parser {
     if (this.isIdentStart()) {
       const name = this.ident()
       this.skip()
-      if (this.eat('(')) {
+      this.skip()
+      const bracketCall = FUNCS.has(name.toLowerCase()) && name.toLowerCase() !== 'lookup' && name.toLowerCase() !== 'tabla' && this.s[this.i] === '['
+      if (this.eat('(') || (bracketCall && this.eat('['))) {
+        const close = bracketCall ? ']' : ')'
         const args: Expr[] = []
         this.skip()
-        if (!this.eat(')')) {
+        if (!this.eat(close)) {
           for (;;) {
             args.push(this.parseOr())
             this.skip()
             if (this.eat(',')) continue
-            if (this.eat(')')) break
+            if (this.eat(close)) break
             throw new EngineError('syntax', ',')
           }
         }

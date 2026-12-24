@@ -47,6 +47,7 @@ describe('importador TreeAge', () => {
   it('traduce el punto y coma de los argumentos', () => {
     expect(translateTreeAgeFormula('annuity(desc;78)*1')).toBe('annuity(desc,78)*1')
     expect(translateTreeAgeFormula('discount(350;desc;30)')).toBe('discount(350,desc,30)')
+    expect(translateTreeAgeFormula('discount[350;desc;30]')).toBe('discount[350,desc,30]')
   })
 
   it('annuity es el valor presente de un pago de 1 por periodo', () => {
@@ -56,6 +57,19 @@ describe('importador TreeAge', () => {
     const expected = (1 - Math.pow(1 + rate, -periods)) / rate
     expect(evaluate(`annuity(${rate},${periods})`, scope)).toBeCloseTo(expected, 10)
     expect(evaluate('annuity(0,78)', scope)).toBeCloseTo(78, 10)
+  })
+
+  it('conserva el umbral willingnessToPay del archivo', () => {
+    const xml = `<?xml version="1.0"?><tree:Tree xmlns:tree="http://www.treeage.com/modeldefs/tree">
+      <Node NameID="raiz" NodeType="DecisionNode" Label="Decisión">
+        <Node NameID="a" NodeType="TerminalNode" Label="A"><Payoff Set="1" Value="10"/><Payoff Set="2" Value="1"/></Node>
+        <Node NameID="b" NodeType="TerminalNode" Label="B"><Payoff Set="1" Value="20"/><Payoff Set="2" Value="2"/></Node>
+      </Node>
+      <PreferenceSet><Preference Name="willingnessToPay" Value="42000"/></PreferenceSet>
+    </tree:Tree>`
+    expect(importTrex(xml).preferences.wtp).toBe(42000)
+    const bare = xml.replace('<Preference Name="willingnessToPay" Value="42000"/>', '')
+    expect(importTrex(bare).preferences.wtp).toBe(5000)
   })
 
   it('Arbol.trex (fórmulas sin descontar) coincide con la cuenta hecha a mano', () => {

@@ -10,6 +10,20 @@ export function formatNum(value: number, digits: number, lang: Lang): string {
   }).format(value)
 }
 
+/** Rare pathway probabilities must not collapse to 0,000. Below 0,001 the value is shown in scientific notation. */
+export function formatProb(value: number, lang: Lang): string {
+  if (!Number.isFinite(value)) return '—'
+  const abs = Math.abs(value)
+  if (abs > 0 && abs < 0.001) {
+    return new Intl.NumberFormat(lang === 'es' ? 'es-CO' : 'en-US', {
+      notation: 'scientific',
+      maximumSignificantDigits: 3,
+    }).format(value)
+  }
+  const digits = abs > 0 && abs < 0.01 ? 4 : 3
+  return formatNum(value, digits, lang)
+}
+
 export function formatMoney(value: number, symbol: string, digits: number, lang: Lang): string {
   if (!Number.isFinite(value)) return '—'
   const sign = value < 0 ? '−' : ''

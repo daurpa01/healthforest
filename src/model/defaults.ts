@@ -58,19 +58,19 @@ export function themeGraph(theme: GraphTheme): GraphStyle {
   }
   return {
     ...shared,
-    fontFamily: '"Source Sans 3", "Segoe UI", sans-serif',
+    fontFamily: '"Noto Sans", "Segoe UI", sans-serif',
     colors: {
-        decision: '#1f7a4d',
+        decision: '#206CEF',
         chance: '#c4473a',
-        terminal: '#1e4d7b',
-        markov: '#5c4d96',
-      logic: '#6d4c7d',
-      clone: '#3f6f62',
-      background: '#f3eee4',
-      line: '#c9bba6',
-      optimal: '#b5811a',
-      text: '#1c1915',
-      muted: '#6d655c',
+        terminal: '#1c3158',
+        markov: '#581FF0',
+      logic: '#3d5a80',
+      clone: '#0f6e8c',
+      background: '#faf8f2',
+      line: '#c5c0b4',
+      optimal: '#206CEF',
+      text: '#1a2332',
+      muted: '#5c6b80',
     },
   }
 }

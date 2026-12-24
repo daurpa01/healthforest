@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { themeGraph } from './defaults'
-import { layoutTree, edgePath, NODE_RADIUS } from './layout'
+import { layoutTree, edgePath, nodeBand, NODE_RADIUS } from './layout'
 import { addBranch, clearLayout, moveSubtree, setNodeType } from './treeops'
 import { decisionExample } from './examples'
 import type { TreeNode } from '../engine/types'
@@ -59,6 +59,53 @@ describe('editor del árbol', () => {
     const extra = nodes.find((item) => item.node.name === 'Extra')!
     const parent = nodes.find((item) => item.node.id === tree.branches[1].child.id)!
     expect(Math.hypot(extra.x - parent.x, extra.y - parent.y)).toBeGreaterThan(NODE_RADIUS * 2)
+  })
+
+  it('no superpone dos estrategias grandes consecutivas', () => {
+    const fat = (prefix: string, count: number): TreeNode => ({
+      id: prefix,
+      type: 'chance',
+      name: prefix,
+      payoffs: { cost: '0', effect: '0' },
+      branches: Array.from({ length: count }, (_, index) => ({
+        id: `${prefix}-b${index}`,
+        label: `r${index}`,
+        probability: String(1 / count),
+        payoffs: { cost: '0', effect: '0' },
+        child: { id: `${prefix}-t${index}`, type: 'terminal', name: `Resultado ${prefix} ${index}`, payoffs: { cost: '10', effect: '1' }, branches: [] },
+      })),
+    })
+    const tree: TreeNode = {
+      id: 'root',
+      type: 'decision',
+      name: 'Elección',
+      payoffs: { cost: '0', effect: '0' },
+      branches: [
+        { id: 'sa', label: 'A', probability: '1', payoffs: { cost: '0', effect: '0' }, child: fat('A', 12) },
+        { id: 'sb', label: 'B', probability: '1', payoffs: { cost: '0', effect: '0' }, child: fat('B', 12) },
+      ],
+    }
+    const graph = themeGraph('light')
+    const nodes = layoutTree(tree, graph).nodes
+    const bandOf = (id: string) => {
+      const group = nodes.filter((item) => item.node.id === id || item.node.id.startsWith(`${id}-`))
+      return {
+        top: Math.min(...group.map((item) => nodeBand(item, graph).top)),
+        bottom: Math.max(...group.map((item) => nodeBand(item, graph).bottom)),
+      }
+    }
+    const a = bandOf('A')
+    const b = bandOf('B')
+    expect(a.bottom).toBeLessThan(b.top)
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const left = nodeBand(nodes[i], graph)
+        const right = nodeBand(nodes[j], graph)
+        const overlapY = left.top < right.bottom && right.top < left.bottom
+        const overlapX = Math.abs(nodes[i].x - nodes[j].x) < 160
+        expect(overlapY && overlapX).toBe(false)
+      }
+    }
   })
 
   it('dibuja ángulos rectos, sin curva', () => {
