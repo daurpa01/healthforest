@@ -34,7 +34,7 @@ export function layoutTree(
   shift?: { id: string; dx: number; dy: number },
 ): Layout {
   const gapX = graph.rankSpacing
-  const gapY = graph.nodeSpacing + (graph.show.nodeNames ? 36 : 8) + (graph.show.expectedValue ? 18 : 0)
+  const gapY = graph.nodeSpacing + (graph.show.nodeNames ? 36 : 8) + (graph.show.expectedValue ? 18 : 0) + (graph.show.payoffs ? 28 : 0)
   const measure = (node: TreeNode): number => {
     if (collapsed.has(node.id) || node.branches.length === 0) return 1
     return Math.max(1, node.branches.reduce((sum, branch) => sum + measure(branch.child), 0))

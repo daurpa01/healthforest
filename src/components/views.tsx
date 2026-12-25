@@ -1,15 +1,16 @@
 import { useMemo, useState } from 'react'
 import { changeFromBase, oneWay, threshold, tornado, twoWay, widestStrategy } from '../engine/sensitivity'
 import { evppiBinned, strategyNmbTable, type PSASummary, type PSATrial } from '../engine/psa'
-import { biaOneWay, runBia } from '../engine/bia'
+import { biaOneWay, runBia, sharesFromStrategies } from '../engine/bia'
 import { markovToDiagram } from '../engine/diagram'
 import { pathwayReport } from '../engine/pathway'
 import { costsByPeriod, periodCsv } from '../engine/periods'
 import { runPartsa } from '../engine/partsa'
 import type { MicroResult } from '../engine/microsim'
 import { useApp } from '../model/store'
-import { downloadBlob, toCsv } from '../export'
-import { formatIcer, formatMoney, formatNum, formatProb } from '../format'
+import { downloadBlob, reportHtml, toCsv, toXlsx } from '../export'
+import { exportTrex } from '../engine/trex'
+import { formatIcer, formatMoney, formatMoneyScale, formatNum, formatProb, safeFileName } from '../format'
 import { t, tError } from '../i18n'
 import { readCea, readingSentence } from '../engine/narrative'
 import { ChartFrame, CeacChart, FrontierChart, GroupedBars, HeatGrid, LineChart, ScatterPlane, StackedArea, TornadoChart, strategyColor } from './charts'
@@ -63,7 +64,7 @@ export function ResultsView() {
         ? { estrategia: row.name, costo: row.cost, efecto: row.effect, costo_incremental: row.incrementalCost, efecto_incremental: row.incrementalEffect, rcei: icer, beneficio_neto: row.nmb, estado: state }
         : { strategy: row.name, cost: row.cost, effect: row.effect, incremental_cost: row.incrementalCost, incremental_effect: row.incrementalEffect, icer, net_benefit: row.nmb, status: state }
     })
-    downloadBlob(lang === 'es' ? 'resultados.csv' : 'results.csv', new Blob([toCsv(rows, lang)], { type: 'text/csv' }))
+    downloadBlob(`${safeFileName(app.model.name)}-${lang === 'es' ? 'resultados' : 'results'}.csv`, new Blob([toCsv(rows, lang)], { type: 'text/csv' }))
   }
   return (
     <div className="solo-view">
@@ -72,7 +73,23 @@ export function ResultsView() {
           <p className="kicker">{t(lang, 'resultsTitle')}</p>
           <h2>{app.model.name}</h2>
         </div>
-        <button className="btn" onClick={exportTable}>{t(lang, 'exportCsv')}</button>
+        <div className="btn-row">
+          <button className="btn" onClick={exportTable}>{t(lang, 'exportCsv')}</button>
+          <button className="btn" onClick={() => {
+            const rows = reading.byCost.map((row) => ({ estrategia: row.name, costo: row.cost, efecto: row.effect, rcei: row.icer ?? row.icerVsReference, beneficio_neto: row.nmb, estado: row.status }))
+            downloadBlob(`${safeFileName(app.model.name)}.xlsx`, toXlsx(rows, app.model.name))
+          }}>{t(lang, 'exportExcel')}</button>
+          <button className="btn" onClick={() => {
+            const table = `<table><thead><tr><th>Estrategia</th><th>Costo</th><th>Efecto (${unit})</th><th>RCEI</th><th>Beneficio neto</th></tr></thead><tbody>${reading.byCost.map((row) => `<tr><td>${row.name}</td><td class="num">${row.cost}</td><td class="num">${row.effect}</td><td class="num">${row.icer ?? row.icerVsReference ?? ''}</td><td class="num">${row.nmb}</td></tr>`).join('')}</tbody></table>`
+            const html = reportHtml(app.model.name, [
+              { heading: lang === 'es' ? 'Lectura' : 'Reading', body: `<p>${sentence}</p>` },
+              { heading: lang === 'es' ? 'Resultados' : 'Results', body: table },
+              { heading: 'CHEERS / IETS', body: `<p>${lang === 'es' ? 'Umbral' : 'Threshold'}: ${prefs.wtp}. ${lang === 'es' ? 'Unidad de efecto' : 'Effect unit'}: ${unit}. ${lang === 'es' ? 'Dirección' : 'Direction'}: ${prefs.effectDirection ?? 'maximize'}.</p>` },
+            ])
+            downloadBlob(`${safeFileName(app.model.name)}-informe.html`, new Blob([html], { type: 'text/html' }))
+          }}>{t(lang, 'exportReport')}</button>
+          <button className="btn" onClick={() => downloadBlob(`${safeFileName(app.model.name)}.trex`, new Blob([exportTrex(app.model)], { type: 'application/xml' }))}>{t(lang, 'exportTrex')}</button>
+        </div>
       </div>
       <article className="summary-card">
         <p className="kicker">{t(lang, 'summaryTitle')}</p>
@@ -80,7 +97,7 @@ export function ResultsView() {
         <div className="kpi-row">
           <div className="kpi"><span className="kicker">{t(lang, 'optimalIs')}</span><b>{optimal.name}</b></div>
           <div className="kpi"><span className="kicker"><Term label={t(lang, 'wtp')} tip={t(lang, 'hintWtp')} /></span><b>{proseMoney(prefs.wtp)}</b></div>
-          <div className="kpi"><span className="kicker"><Term label={t(lang, 'nmb')} tip={t(lang, 'tipNmb')} /></span><b>{proseMoney(optimal.nmb)}</b></div>
+          <div className="kpi"><span className="kicker"><Term label={t(lang, 'nmb')} tip={t(lang, 'tipNmb')} /></span><b>{proseMoney(optimal.nmb)}</b>{Math.abs(optimal.nmb) >= 1e6 && <small className="help">{formatMoneyScale(optimal.nmb, prefs.currencySymbol, lang)}</small>}</div>
           <div className="kpi"><span className="kicker"><Term label={t(lang, 'icer')} tip={t(lang, 'tipIcer')} /></span><b>{reading.icer === null ? '—' : proseMoney(reading.icer)}</b></div>
         </div>
         <div className="wtp-row">
@@ -107,7 +124,7 @@ export function ResultsView() {
             <tr>
               <th>{t(lang, 'strategy')}</th>
               <th className="num">{t(lang, 'cost')}</th>
-              <th className="num">{t(lang, 'effect')}</th>
+              <th className="num">{t(lang, 'effect')} ({unit})</th>
               <th className="num"><Term label={t(lang, 'deltaCost')} tip={t(lang, 'tipDelta')} /></th>
               <th className="num"><Term label={t(lang, 'deltaEffect')} tip={t(lang, 'tipDelta')} /></th>
               <th className="num"><Term label={t(lang, 'icer')} tip={t(lang, 'tipIcer')} /></th>
@@ -125,7 +142,9 @@ export function ResultsView() {
                 <td className="num">{row.incrementalCost === null ? '—' : money(row.incrementalCost)}</td>
                 <td className="num">{row.incrementalEffect === null ? '—' : num(row.incrementalEffect)}</td>
                 <td className="num" title={row.dominatedBy ? t(lang, 'dominatedBy', { name: row.dominatedBy }) : undefined}>
-                  {row.status === 'strong' || row.status === 'extended' ? statusLabel(row) : formatIcer(row.icer, prefs.currencySymbol, prefs.decimals, lang)}
+                  {row.status === 'strong' || row.status === 'extended'
+                    ? `${statusLabel(row)} · ${formatIcer(row.icerVsReference, prefs.currencySymbol, prefs.decimals, lang)}`
+                    : formatIcer(row.icer, prefs.currencySymbol, prefs.decimals, lang)}
                 </td>
                 <td className="num">{money(row.nmb)}</td>
                 <td className="num">{num(row.nhb)}</td>
@@ -148,7 +167,7 @@ export function ResultsView() {
           wtp={prefs.wtp}
           formatX={(value) => formatNum(value, 2, lang)}
           formatY={money}
-          xLabel={t(lang, 'effect')}
+          xLabel={`${t(lang, 'effect')} (${unit})`}
           yLabel={t(lang, 'cost')}
           wtpLabel={t(lang, 'wtp')}
           labels={{ frontier: t(lang, 'onFrontier'), dominated: t(lang, 'dominated'), extended: t(lang, 'extended'), optimal: t(lang, 'optimalShort') }}
@@ -222,6 +241,32 @@ export function MarkovView() {
         <div className="kpi"><span className="kicker">{t(lang, 'cost')}</span><b>{formatMoney(cohort.total.cost, app.model.preferences.currencySymbol, 2, lang)}</b></div>
         <div className="kpi"><span className="kicker">{t(lang, 'effect')}</span><b>{formatNum(cohort.total.effect, 3, lang)}</b></div>
         <div className="kpi"><span className="kicker">{t(lang, 'cycles')}</span><b>{cohort.stagesRun}</b></div>
+        <div className="kpi"><span className="kicker">{t(lang, 'discountApplied')}</span><b>{formatNum(node.markov.discountRates.cost ?? 0, 3, lang)} / {formatNum(node.markov.discountRates.effect ?? 0, 3, lang)}</b></div>
+        <div className="kpi"><span className="kicker">{node.markov.method === 'wcc' ? t(lang, 'halfCycleOn') : t(lang, 'halfCycleOff')}</span><b>{node.markov.method === 'wcc' ? (lang === 'es' ? 'Sí' : 'Yes') : (lang === 'es' ? 'No' : 'No')}</b></div>
+      </div>
+      <div className="section">
+        <h3>{t(lang, 'transitionMatrix')}</h3>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>{t(lang, 'states')}</th>
+                {node.markov.states.map((state) => <th key={state.id} className="num">{state.name}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {node.markov.states.map((state) => (
+                <tr key={state.id}>
+                  <td>{state.name}</td>
+                  {node.markov!.states.map((target) => {
+                    const hit = state.transitions.find((transition) => transition.to === target.id)
+                    return <td key={target.id} className="num">{state.transitionTree ? '·' : (hit?.probability ?? '0')}</td>
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
       <ChartFrame title={t(lang, 'trace')} filename="traza" note={t(lang, 'traceNote')}>
         <StackedArea stages={cohort.cycles.map((row) => row.stage)} series={series} />
@@ -365,7 +410,7 @@ function PathwayTable() {
 
 function PeriodCosts({ cycles }: { cycles: { stage: number; occupancy: Record<string, number>; occupancyNext: Record<string, number>; reward: { cost?: number; effect?: number }; discounted: { cost?: number; effect?: number }; discountFactor: number; cumulative: { cost?: number; effect?: number } }[] }) {
   const lang = useApp().lang
-  const rows = costsByPeriod(cycles).slice(0, 12)
+  const rows = cycles.map((row) => ({ period: row.stage, cost: row.reward.cost ?? 0, effect: row.reward.effect ?? 0 }))
   return (
     <div className="section">
       <div className="view-head">
@@ -427,6 +472,8 @@ export function SensitivityView() {
   const [outcome, setOutcome] = useState<'nmb' | 'cost' | 'effect' | 'icer'>('nmb')
   const strategies = app.analysis.ok ? app.analysis.cea.strategies : []
   const [manualId, setManualId] = useState<string | null>(null)
+  const [secondName, setSecondName] = useState('')
+  const [versusId, setVersusId] = useState('')
   const suggestedId = useMemo(() => {
     try {
       return widestStrategy(app.model, outcome)
@@ -434,7 +481,7 @@ export function SensitivityView() {
       return undefined
     }
   }, [app.model, outcome])
-  const strategyId = manualId && strategies.some((strategy) => strategy.id === manualId) ? manualId : suggestedId ?? strategies[0]?.id ?? ''
+  const strategyId = manualId === '' ? '' : manualId && strategies.some((strategy) => strategy.id === manualId) ? manualId : outcome === 'nmb' ? '' : suggestedId ?? strategies[0]?.id ?? ''
   const selected = variables.find((item) => item.name === variable) ?? variables[0]
   const line = useMemo(() => {
     if (!selected || selected.low === undefined || selected.high === undefined) return []
@@ -446,12 +493,14 @@ export function SensitivityView() {
   }, [app.model, selected, outcome, strategyId])
   const bars = useMemo(() => {
     try {
-      return tornado(app.model, outcome, strategyId || undefined).map((bar) => ({ label: bar.variable, low: bar.atLow, high: bar.atHigh }))
+      return tornado(app.model, outcome, strategyId || undefined)
+        .filter((bar) => Number.isFinite(bar.atLow) && Number.isFinite(bar.atHigh))
+        .map((bar) => ({ label: bar.variable, low: bar.atLow, high: bar.atHigh }))
     } catch {
       return []
     }
   }, [app.model, outcome, strategyId])
-  const second = variables.find((item) => item.name !== selected?.name)
+  const second = variables.find((item) => item.name === secondName && item.name !== selected?.name) ?? variables.find((item) => item.name !== selected?.name)
   const heat = useMemo(() => {
     if (!selected || !second || selected.low === undefined || selected.high === undefined || second.low === undefined || second.high === undefined) return []
     try {
@@ -460,12 +509,16 @@ export function SensitivityView() {
       return []
     }
   }, [app.model, selected, second, outcome, strategyId])
-  const cut = selected && strategies.length > 1 && selected.low !== undefined && selected.high !== undefined
-    ? threshold(app.model, selected.name, selected.low, selected.high, strategies[0].id, strategies[1].id)
+  const compareA = strategies[0]
+  const compareB = strategies.find((strategy) => strategy.id === versusId && strategy.id !== compareA?.id) ?? strategies[1]
+  const cut = selected && compareA && compareB && selected.low !== undefined && selected.high !== undefined
+    ? threshold(app.model, selected.name, selected.low, selected.high, compareA.id, compareB.id, 40)
     : null
   const prefs = app.model.preferences
   const focus = strategies.find((strategy) => strategy.id === (strategyId || strategies[0]?.id))
-  const base = !focus ? 0 : outcome === 'cost' ? focus.cost : outcome === 'effect' ? focus.effect : outcome === 'icer' ? (focus.icer ?? 0) : focus.nmb
+  const base = !strategyId && outcome === 'nmb'
+    ? (strategies.find((strategy) => strategy.id === (app.analysis.ok ? app.analysis.cea.optimalId : ''))?.nmb ?? 0)
+    : !focus ? 0 : outcome === 'cost' ? focus.cost : outcome === 'effect' ? focus.effect : outcome === 'icer' ? (focus.icer ?? focus.icerVsReference ?? 0) : focus.nmb
   const formatOutcome = (value: number) => (outcome === 'effect' ? formatNum(value, prefs.decimals, lang) : formatMoney(value, prefs.currencySymbol, 0, lang))
   const delta = changeFromBase(line, Object.fromEntries(strategies.map((strategy) => {
     const value = outcome === 'cost' ? strategy.cost : outcome === 'effect' ? strategy.effect : outcome === 'icer' ? (strategy.icer ?? 0) : strategy.nmb
@@ -498,7 +551,10 @@ export function SensitivityView() {
           </select>
         </label>
         <label className="field"><span>{t(lang, 'strategy')}</span>
-          <select value={strategyId} onChange={(event) => setManualId(event.target.value)}>{strategies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+          <select value={strategyId} onChange={(event) => setManualId(event.target.value)}>
+            {outcome === 'nmb' && <option value="">{t(lang, 'optimalEach')}</option>}
+            {strategies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
         </label>
       </div>
       <ChartFrame title={t(lang, 'oneWay')} filename={lang === 'es' ? 'una-via' : 'one-way'} note={t(lang, 'oneWayNote')}>
@@ -516,7 +572,7 @@ export function SensitivityView() {
           <p className="help">{t(lang, 'sensEmpty')}</p>
         )}
       </ChartFrame>
-      <ChartFrame title={focus ? `${t(lang, 'tornado')}: ${focus.name}` : t(lang, 'tornado')} filename="tornado" note={t(lang, 'tornadoNote')}>
+      <ChartFrame title={!strategyId && outcome === 'nmb' ? `${t(lang, 'tornado')}: ${t(lang, 'optimalEach')}` : focus ? `${t(lang, 'tornado')}: ${focus.name}` : t(lang, 'tornado')} filename="tornado" note={t(lang, 'tornadoNote')}>
         {bars.some((bar) => Math.abs(bar.low - base) > 1e-6 || Math.abs(bar.high - base) > 1e-6) ? (
           <TornadoChart
             bars={bars.filter((bar) => Math.abs(bar.low - base) > 1e-6 || Math.abs(bar.high - base) > 1e-6)}
@@ -530,8 +586,29 @@ export function SensitivityView() {
           <p className="help">{bars.length ? t(lang, 'tornadoFlat') : t(lang, 'tornadoEmpty')}</p>
         )}
       </ChartFrame>
+      {bars.length > 0 && (
+        <div className="table-wrap">
+          <h3>{t(lang, 'tornadoTable')}</h3>
+          <table>
+            <thead><tr><th>{t(lang, 'variables')}</th><th className="num">{t(lang, 'lowValue')}</th><th className="num">{t(lang, 'highValue')}</th><th className="num">{t(lang, 'baseCase')}</th></tr></thead>
+            <tbody>
+              {bars.map((bar) => (
+                <tr key={bar.label}><td>{bar.label}</td><td className="num">{formatOutcome(bar.low)}</td><td className="num">{formatOutcome(bar.high)}</td><td className="num">{formatOutcome(base)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {heat.length > 0 && second && (
         <div className="chart-card" style={{ marginTop: 12 }}>
+          <div className="btn-row">
+            <label className="field"><span>{t(lang, 'twoWayX')}</span>
+              <select value={selected?.name ?? ''} onChange={(event) => setVariable(event.target.value)}>{variables.map((item) => <option key={item.name}>{item.name}</option>)}</select>
+            </label>
+            <label className="field"><span>{t(lang, 'twoWayY')}</span>
+              <select value={second.name} onChange={(event) => setSecondName(event.target.value)}>{variables.filter((item) => item.name !== selected?.name).map((item) => <option key={item.name}>{item.name}</option>)}</select>
+            </label>
+          </div>
           <h3>{t(lang, 'twoWay')}: {selected?.name} × {second.name}</h3>
           <HeatGrid
             cells={heat}
@@ -551,7 +628,13 @@ export function SensitivityView() {
       )}
       <div className="panel-card" style={{ marginTop: 12 }}>
         <h3>{t(lang, 'threshold')}</h3>
-        <p>{cut === null ? t(lang, 'thresholdNone') : t(lang, 'thresholdFound', { name: selected?.name ?? '', value: formatNum(cut, 3, lang) })}</p>
+        <label className="field"><span>{t(lang, 'thresholdAgainst')}</span>
+          <select value={compareB?.id ?? ''} onChange={(event) => setVersusId(event.target.value)}>
+            {strategies.filter((strategy) => strategy.id !== compareA?.id).map((strategy) => <option key={strategy.id} value={strategy.id}>{strategy.name}</option>)}
+          </select>
+        </label>
+        <p className="help">{t(lang, 'thresholdLead', { name: selected?.name ?? '', a: compareA?.name ?? '', b: compareB?.name ?? '' })}</p>
+        <p>{cut === null ? t(lang, 'thresholdNone') : t(lang, 'thresholdFound', { name: selected?.name ?? '', value: formatNum(cut, 4, lang) })}</p>
       </div>
     </div>
   )
@@ -565,6 +648,8 @@ export function PsaView() {
   const [trials, setTrials] = useState<PSATrial[]>([])
   const [nested, setNested] = useState(false)
   const [evppi, setEvppi] = useState<number | null>(null)
+  const distributed = app.model.variables.filter((variable) => variable.distribution)
+  const [evppiParam, setEvppiParam] = useState(distributed[0]?.name ?? '')
   const prefs = app.model.preferences
   const names = Object.fromEntries((summary?.strategies ?? []).map((strategy) => [strategy.id, strategy.name]))
   const colors = Object.fromEntries((summary?.strategies ?? []).map((strategy, index) => [strategy.id, strategyColor(index)]))
@@ -637,6 +722,7 @@ export function PsaView() {
           </div>
           <ChartFrame title={t(lang, 'scatter')} filename={lang === 'es' ? 'plano' : 'plane'} note={t(lang, 'scatterNote')}>
             <ScatterPlane summary={summary} wtp={prefs.wtp} colors={colors} names={names} xLabel={t(lang, 'deltaEffect')} yLabel={t(lang, 'deltaCost')} />
+            <p className="help">{t(lang, 'ellipseNote')}</p>
           </ChartFrame>
           <ChartFrame title={`${t(lang, 'ceac')} / ${t(lang, 'ceaf')}`} filename="ceac" note={t(lang, 'ceacNote')}>
             <CeacChart summary={summary} names={names} wtp={prefs.wtp} formatX={(value) => formatMoney(value, prefs.currencySymbol, 0, lang)} ceafLabel={t(lang, 'ceaf')} wtpLabel={t(lang, 'wtp')} />
@@ -648,10 +734,15 @@ export function PsaView() {
             <LineChart series={[{ name: t(lang, 'deltaEffect'), color: '#1f6b4c', points: summary.convergence.map((row) => ({ x: row.n, y: row.meanIncrementalEffect })) }]} yFormat={(value) => formatNum(value, 3, lang)} />
           </ChartFrame>
           <div className="btn-row" style={{ marginTop: 12 }}>
+            <label className="field"><span>{t(lang, 'evppiParam')}</span>
+              <select value={evppiParam} onChange={(event) => setEvppiParam(event.target.value)}>
+                {distributed.map((variable) => <option key={variable.name}>{variable.name}</option>)}
+              </select>
+            </label>
             <button className="btn" onClick={() => {
-              const parameter = app.model.variables.find((variable) => variable.distribution)?.name
+              const parameter = evppiParam || distributed[0]?.name
               if (!parameter) return
-              const table = strategyNmbTable(trials, prefs.wtp)
+              const table = strategyNmbTable(trials, prefs.wtp, prefs.effectDirection ?? 'maximize')
               const column = trials.map((trial) => trial.parameters[parameter] ?? 0)
               setEvppi(evppiBinned(column, table))
             }}>{t(lang, 'evppi')}</button>
@@ -689,9 +780,14 @@ export function BiaView() {
         <div className="btn-row">
           <button className="btn" onClick={() => {
             if (!app.analysis.ok) return
+            const strategies = app.analysis.cea.strategies
+            const shares = sharesFromStrategies(strategies.length, bia.horizonYears || 5)
             patch((current) => ({
               ...current,
-              strategies: app.analysis.ok ? app.analysis.cea.strategies.map((strategy) => ({ id: strategy.id, name: strategy.name, annualCost: strategy.cost, linkedStrategyId: strategy.id })) : current.strategies,
+              horizonYears: current.horizonYears || 5,
+              strategies: strategies.map((strategy) => ({ id: strategy.id, name: strategy.name, annualCost: strategy.cost, linkedStrategyId: strategy.id })),
+              currentShares: shares.currentShares,
+              newShares: shares.newShares,
             }))
           }}>{t(lang, 'fromTree')}</button>
           <button className="btn" onClick={() => {
@@ -724,16 +820,14 @@ export function BiaView() {
         <button className="btn" type="button" onClick={() => {
           if (!app.analysis.ok) return
           const strategies = app.analysis.cea.strategies
+          const horizon = bia.horizonYears || 5
+          const shares = sharesFromStrategies(strategies.length, horizon)
           patch((current) => ({
             ...current,
-            horizonYears: current.horizonYears || 5,
+            horizonYears: horizon,
             strategies: strategies.map((strategy) => ({ id: strategy.id, name: strategy.name, annualCost: strategy.cost, linkedStrategyId: strategy.id })),
-            currentShares: Array.from({ length: current.horizonYears || 5 }, () => strategies.map((_, index) => (index === 0 ? 1 : 0))),
-            newShares: Array.from({ length: current.horizonYears || 5 }, (_, year) => {
-              const last = strategies.length - 1
-              const share = strategies.length < 2 ? 1 : (0.1 + 0.5 * year / Math.max(1, (current.horizonYears || 5) - 1))
-              return strategies.map((_, index) => (index === last ? share : index === 0 ? 1 - share : 0))
-            }),
+            currentShares: shares.currentShares,
+            newShares: shares.newShares,
           }))
         }}>{t(lang, 'fromTree')}</button>
       </Wizard>
@@ -789,29 +883,65 @@ export function BiaView() {
       </div>
       <div className="section">
         <h3>{t(lang, 'shares')}</h3>
-        {bia.newShares.map((row, year) => (
-          <div key={year} className="btn-row">
-            <span>{year + 1}</span>
-            {row.map((share, index) => (
-              <input key={index} className="grid-input" style={{ width: 80 }} value={share} onChange={(event) => {
-                const value = Number(event.target.value)
-                patch((current) => ({ ...current, newShares: current.newShares.map((line, y) => (y === year ? line.map((cell, i) => (i === index ? value : cell)) : line)) }))
-              }} />
-            ))}
+        {bia.strategies.length === 0 && <p className="help">{t(lang, 'fromTree')}</p>}
+        {bia.strategies.length > 0 && (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t(lang, 'year')}</th>
+                  <th>{t(lang, 'currentShares')}</th>
+                  {bia.strategies.map((strategy) => <th key={`c-${strategy.id}`} className="num">{strategy.name}</th>)}
+                  <th>{t(lang, 'newShares')}</th>
+                  {bia.strategies.map((strategy) => <th key={`n-${strategy.id}`} className="num">{strategy.name}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {Array.from({ length: Math.max(bia.horizonYears, bia.currentShares.length, bia.newShares.length) }, (_, year) => (
+                  <tr key={year}>
+                    <td>{year + 1}</td>
+                    <td />
+                    {bia.strategies.map((strategy, index) => (
+                      <td key={`c-${strategy.id}`}>
+                        <input className="grid-input" value={bia.currentShares[year]?.[index] ?? 0} onChange={(event) => {
+                          const value = Number(event.target.value)
+                          patch((current) => ({
+                            ...current,
+                            currentShares: ensureShareGrid(current.currentShares, current.horizonYears, current.strategies.length).map((line, y) => (y === year ? line.map((cell, i) => (i === index ? value : cell)) : line)),
+                          }))
+                        }} />
+                      </td>
+                    ))}
+                    <td />
+                    {bia.strategies.map((strategy, index) => (
+                      <td key={`n-${strategy.id}`}>
+                        <input className="grid-input" value={bia.newShares[year]?.[index] ?? 0} onChange={(event) => {
+                          const value = Number(event.target.value)
+                          patch((current) => ({
+                            ...current,
+                            newShares: ensureShareGrid(current.newShares, current.horizonYears, current.strategies.length).map((line, y) => (y === year ? line.map((cell, i) => (i === index ? value : cell)) : line)),
+                          }))
+                        }} />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        ))}
+        )}
       </div>
       <div className="chart-card">
         <h3>{t(lang, 'biaSens')}</h3>
         <label className="field">
-          <span>{param}</span>
+          <span>{biaParamLabel(lang, param)}</span>
           <select value={param} onChange={(event) => setParam(event.target.value)}>
             <option value="basePopulation">{t(lang, 'basePop')}</option>
             <option value="growthRate">{t(lang, 'growth')}</option>
             <option value="eligibleFraction">{t(lang, 'eligible')}</option>
           </select>
         </label>
-        <LineChart series={[{ name: param, color: '#1e4d7b', points: sens.map((point) => ({ x: point.x, y: point.cumulative })) }]} yFormat={money} />
+        <LineChart series={[{ name: biaParamLabel(lang, param), color: '#1e4d7b', points: sens.map((point) => ({ x: point.x, y: point.cumulative })) }]} yFormat={money} />
         <BiaProbabilistic />
       </div>
     </div>
@@ -864,6 +994,21 @@ export function SettingsView() {
               <option value="cost">{t(lang, 'ruleCost')}</option>
             </select>
           </label>
+          <label className="field"><span>{t(lang, 'effectDirection')}</span>
+            <select value={prefs.effectDirection ?? 'maximize'} onChange={(event) => patch({ effectDirection: event.target.value as 'maximize' | 'minimize' })}>
+              <option value="maximize">{t(lang, 'effectMax')}</option>
+              <option value="minimize">{t(lang, 'effectMin')}</option>
+            </select>
+          </label>
+          <div className="btn-row">
+            <span className="help">{t(lang, 'ietsPreset')}</span>
+            <button type="button" className="btn btn-tiny" onClick={() => patch({ currency: 'COP', currencySymbol: '$', wtp: 28000000, wtpMax: Math.max(prefs.wtpMax, 90000000) })}>{t(lang, 'ietsWtp1')}</button>
+            <button type="button" className="btn btn-tiny" onClick={() => patch({ currency: 'COP', currencySymbol: '$', wtp: 84000000, wtpMax: Math.max(prefs.wtpMax, 120000000) })}>{t(lang, 'ietsWtp3')}</button>
+            <button type="button" className="btn btn-tiny" onClick={() => app.edit((model) => ({
+              ...model,
+              tree: applyDiscountEverywhere(model.tree, 0.05),
+            }))}>{t(lang, 'ietsDiscount')}</button>
+          </div>
           <label className="field"><span>{t(lang, 'currency')}</span><input value={prefs.currency} onChange={(event) => patch({ currency: event.target.value })} /></label>
           <label className="field"><span>{t(lang, 'symbol')}</span><input value={prefs.currencySymbol} onChange={(event) => patch({ currencySymbol: event.target.value })} /></label>
           <label className="field"><span>{t(lang, 'decimals')}</span><input value={prefs.decimals} onChange={(event) => patch({ decimals: Number(event.target.value) })} /></label>
@@ -888,7 +1033,7 @@ export function SettingsView() {
           {(['probability', 'payoffs', 'expectedValue', 'nodeNames', 'variables'] as const).map((key) => (
             <label key={key} className="check">
               <input type="checkbox" checked={graph.show[key]} onChange={(event) => patchGraph({ show: { ...graph.show, [key]: event.target.checked } })} />
-              {key}
+              {t(lang, key === 'probability' ? 'showProb' : key === 'payoffs' ? 'showPay' : key === 'expectedValue' ? 'showEv' : key === 'nodeNames' ? 'showNames' : 'showVars')}
             </label>
           ))}
           {Object.entries(graph.colors).map(([key, value]) => (
@@ -898,6 +1043,17 @@ export function SettingsView() {
       </div>
     </div>
   )
+}
+
+function biaParamLabel(lang: 'es' | 'en', param: string): string {
+  if (param === 'growthRate') return t(lang, 'growth')
+  if (param === 'eligibleFraction') return t(lang, 'eligible')
+  if (param === 'discountRate') return t(lang, 'discount')
+  return t(lang, 'basePop')
+}
+
+function ensureShareGrid(rows: number[][], years: number, strategies: number): number[][] {
+  return Array.from({ length: Math.max(1, years) }, (_, year) => Array.from({ length: strategies }, (_, index) => rows[year]?.[index] ?? 0))
 }
 
 function Num({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
@@ -916,7 +1072,19 @@ function Term({ label, tip }: { label: string; tip: string }) {
 function ErrorNote() {
   const app = useApp()
   if (app.analysis.ok) return null
-  return <div className="banner">{tError(app.lang, 'syntax', app.analysis.error instanceof Error ? app.analysis.error.message : '')}</div>
+  const error = app.analysis.error
+  const text = error && typeof error === 'object' && 'code' in error
+    ? tError(app.lang, String((error as { code: string }).code), String((error as { detail?: string }).detail ?? ''))
+    : tError(app.lang, 'syntax', error instanceof Error ? error.message : '')
+  return <div className="banner">{text}</div>
+}
+
+function applyDiscountEverywhere(node: TreeNode, rate: number): TreeNode {
+  return {
+    ...node,
+    markov: node.markov ? { ...node.markov, discountRates: { ...node.markov.discountRates, cost: rate, effect: rate } } : node.markov,
+    branches: node.branches.map((branch) => ({ ...branch, child: applyDiscountEverywhere(branch.child, rate) })),
+  }
 }
 
 function collectMarkov(node: TreeNode, acc: TreeNode[] = []): TreeNode[] {

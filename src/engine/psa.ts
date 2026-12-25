@@ -2,7 +2,7 @@ import { netMonetaryBenefit } from './payoffs'
 import { mulberry32, spawnSeed } from './prng'
 import { compileScope, drawForRates, withKeywords, withOverrides } from './scope'
 import { rollback } from './tree'
-import type { HealthModel } from './types'
+import type { EffectDirection, HealthModel } from './types'
 
 export interface TrialStrategy {
   id: string
@@ -59,7 +59,7 @@ export interface PSAOptions {
 export function runPSA(model: HealthModel, options: PSAOptions): { trials: PSATrial[]; summary: PSASummary } {
   const trials = collectTrials(model, options)
   const grid = options.wtpGrid ?? defaultGrid(model.preferences.wtpMin, model.preferences.wtpMax)
-  return { trials, summary: summarizePSA(trials, grid, model.preferences.wtp, model.preferences.referenceStrategyId) }
+  return { trials, summary: summarizePSA(trials, grid, model.preferences.wtp, model.preferences.referenceStrategyId, model.preferences.effectDirection ?? 'maximize') }
 }
 
 export function collectTrials(model: HealthModel, options: PSAOptions): PSATrial[] {
@@ -95,7 +95,7 @@ export function collectTrials(model: HealthModel, options: PSAOptions): PSATrial
   return trials
 }
 
-export function summarizePSA(trials: PSATrial[], wtpGrid: number[], wtp: number, referenceId?: string): PSASummary {
+export function summarizePSA(trials: PSATrial[], wtpGrid: number[], wtp: number, referenceId?: string, direction: EffectDirection = 'maximize'): PSASummary {
   if (!trials.length) {
     return {
       trials: 0,
@@ -116,7 +116,7 @@ export function summarizePSA(trials: PSATrial[], wtpGrid: number[], wtp: number,
     const effects = trials.map((trial) => valueOf(trial, strategy.id).effect)
     const nmb = trials.map((trial) => {
       const row = valueOf(trial, strategy.id)
-      return netMonetaryBenefit(row.effect, row.cost, wtp)
+      return netMonetaryBenefit(row.effect, row.cost, wtp, direction)
     })
     return {
       id: strategy.id,
@@ -131,20 +131,20 @@ export function summarizePSA(trials: PSATrial[], wtpGrid: number[], wtp: number,
       nmbCi: ci95(nmb),
     }
   })
-  const ceac = wtpGrid.map((threshold) => ({ wtp: threshold, probability: acceptability(trials, threshold) }))
+  const ceac = wtpGrid.map((threshold) => ({ wtp: threshold, probability: acceptability(trials, threshold, direction) }))
   const ceaf = ceac.map((row) => {
     const best = strategies
       .map((strategy) => ({
         id: strategy.id,
         nmb: mean(trials.map((trial) => {
           const value = valueOf(trial, strategy.id)
-          return netMonetaryBenefit(value.effect, value.cost, row.wtp)
+          return netMonetaryBenefit(value.effect, value.cost, row.wtp, direction)
         })),
       }))
       .sort((a, b) => b.nmb - a.nmb || names.findIndex((item) => item.id === a.id) - names.findIndex((item) => item.id === b.id))[0]
     return { wtp: row.wtp, strategyId: best?.id ?? '', probability: row.probability[best?.id ?? ''] ?? 0 }
   })
-  const evpi = wtpGrid.map((threshold) => ({ wtp: threshold, value: expectedValueOfPerfectInformation(trials, threshold) }))
+  const evpi = wtpGrid.map((threshold) => ({ wtp: threshold, value: expectedValueOfPerfectInformation(trials, threshold, direction) }))
   const scatter = trials.flatMap((trial) =>
     trial.strategies
       .filter((strategy) => strategy.id !== ref.id)
@@ -249,7 +249,7 @@ export function evppiNested(
       innerDraw[parameter] = fixed
       const result = rollback(model, { scope: withOverrides(base, innerDraw) })
       for (const strategy of result.strategies) {
-        const nmb = netMonetaryBenefit(strategy.effect, strategy.cost, wtp)
+        const nmb = netMonetaryBenefit(strategy.effect, strategy.cost, wtp, model.preferences.effectDirection ?? 'maximize')
         totals.set(strategy.id, (totals.get(strategy.id) ?? 0) + nmb)
       }
     }
@@ -267,12 +267,12 @@ export function evppiNested(
   return expectedMax / used - maxMean
 }
 
-export function acceptability(trials: PSATrial[], wtp: number): Record<string, number> {
+export function acceptability(trials: PSATrial[], wtp: number, direction: EffectDirection = 'maximize'): Record<string, number> {
   const counts: Record<string, number> = {}
   const ids = trials[0]?.strategies.map((strategy) => strategy.id) ?? []
   for (const id of ids) counts[id] = 0
   for (const trial of trials) {
-    const scored = trial.strategies.map((strategy) => ({ id: strategy.id, nmb: netMonetaryBenefit(strategy.effect, strategy.cost, wtp) }))
+    const scored = trial.strategies.map((strategy) => ({ id: strategy.id, nmb: netMonetaryBenefit(strategy.effect, strategy.cost, wtp, direction) }))
     const best = Math.max(...scored.map((row) => row.nmb))
     const winners = scored.filter((row) => Math.abs(row.nmb - best) <= 1e-8)
     for (const winner of winners) counts[winner.id] += 1 / winners.length
@@ -282,15 +282,15 @@ export function acceptability(trials: PSATrial[], wtp: number): Record<string, n
   return counts
 }
 
-export function expectedValueOfPerfectInformation(trials: PSATrial[], wtp: number): number {
+export function expectedValueOfPerfectInformation(trials: PSATrial[], wtp: number, direction: EffectDirection = 'maximize'): number {
   if (!trials.length) return 0
   const ids = trials[0].strategies.map((strategy) => strategy.id)
   const means = ids.map((id) => mean(trials.map((trial) => {
     const row = valueOf(trial, id)
-    return netMonetaryBenefit(row.effect, row.cost, wtp)
+    return netMonetaryBenefit(row.effect, row.cost, wtp, direction)
   })))
   const meanOfMax = mean(
-    trials.map((trial) => Math.max(...trial.strategies.map((strategy) => netMonetaryBenefit(strategy.effect, strategy.cost, wtp)))),
+    trials.map((trial) => Math.max(...trial.strategies.map((strategy) => netMonetaryBenefit(strategy.effect, strategy.cost, wtp, direction)))),
   )
   return meanOfMax - Math.max(...means)
 }
@@ -335,6 +335,6 @@ function defaultGrid(min: number, max: number): number[] {
   return Array.from({ length: steps }, (_, index) => lo + ((hi - lo) * index) / (steps - 1))
 }
 
-export function strategyNmbTable(trials: PSATrial[], wtp: number): number[][] {
-  return trials.map((trial) => trial.strategies.map((strategy) => netMonetaryBenefit(strategy.effect, strategy.cost, wtp)))
+export function strategyNmbTable(trials: PSATrial[], wtp: number, direction: EffectDirection = 'maximize'): number[][] {
+  return trials.map((trial) => trial.strategies.map((strategy) => netMonetaryBenefit(strategy.effect, strategy.cost, wtp, direction)))
 }

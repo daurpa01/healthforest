@@ -104,7 +104,7 @@ export function FrontierChart({
       {wtpLine && (
         <g>
           <line x1={X(wtpLine[0])} y1={Y(wtpLine[1])} x2={X(wtpLine[2])} y2={Y(wtpLine[3])} stroke={inkGold} strokeDasharray="5 4" />
-          <text x={(X(wtpLine[0]) + X(wtpLine[2])) / 2} y={(Y(wtpLine[1]) + Y(wtpLine[3])) / 2 - 6} textAnchor="middle" fontSize="11" fill={inkGold}>{wtpLabel}</text>
+          <text x={Math.min(w - pad.r - 4, Math.max(pad.l + 4, (X(wtpLine[0]) + X(wtpLine[2])) / 2))} y={pad.t + 12} textAnchor="middle" fontSize="11" fill={inkGold}>{wtpLabel}</text>
         </g>
       )}
       {frontier.length > 1 && (
@@ -126,7 +126,7 @@ export function FrontierChart({
           anchor = 'middle'
           tx = Math.min(w - 10 - width / 2, Math.max(10 + width / 2, px))
         }
-        const ty = anchor === 'middle' ? py - 16 : py - 10
+        const ty = Math.max(pad.t + 12, anchor === 'middle' ? py - 16 : py - 10)
         return (
           <g key={row.id}>
             <title>{row.name}</title>
@@ -290,31 +290,36 @@ export function TornadoChart({
   const hi = base + extent * 1.08
   const w = 760
   const labelW = 168
-  const right = 12
+  const right = 78
   const rowH = 32
   const top = 28
-  const h = top + bars.length * rowH + 8
+  const h = top + bars.length * rowH + 22
   const X = (value: number) => labelW + ((value - lo) / (hi - lo)) * (w - labelW - right)
   const mid = X(base)
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="plot" role="img" style={{ fontFamily: 'var(--font, sans-serif)' }}>
       <rect x={labelW} y={6} width={10} height={10} rx="2" fill={inkBlue} />
       <text x={labelW + 14} y={15} fontSize="11" fill="currentColor">{lowLabel}</text>
-      <rect x={labelW + 110} y={6} width={10} height={10} rx="2" fill={inkGreen} />
+      <rect x={labelW + 110} y={6} width={10} height={10} rx="2" fill={inkGold} />
       <text x={labelW + 124} y={15} fontSize="11" fill="currentColor">{highLabel}</text>
       <text x={mid + 6} y={15} fontSize="11" fill="currentColor">{baseLabel}</text>
       <line x1={mid} y1={22} x2={mid} y2={h - 6} stroke="currentColor" strokeDasharray="3 3" opacity="0.55" />
+      {[lo, base, hi].map((tick) => (
+        <text key={tick} x={Math.min(w - 4, Math.max(labelW, X(tick)))} y={h - 2} textAnchor={tick === hi ? 'end' : tick === lo ? 'start' : 'middle'} fontSize="10" fill="currentColor">{format(tick)}</text>
+      ))}
       {bars.map((bar, index) => {
         const y = top + index * rowH + 6
         const segments = [
           { end: bar.low, color: inkBlue },
-          { end: bar.high, color: inkGreen },
+          { end: bar.high, color: inkGold },
         ].sort((a, b) => Math.abs(b.end - base) - Math.abs(a.end - base))
         const shown = bar.label.length > 22 ? `${bar.label.slice(0, 21)}…` : bar.label
         return (
           <g key={bar.label}>
             <title>{`${bar.label}: ${format(bar.low)} → ${format(bar.high)}`}</title>
             <text x={8} y={y + 11} fontSize="12" fill="currentColor">{shown}</text>
+            <text x={Math.min(mid, X(bar.low)) - 4} y={y + 11} textAnchor="end" fontSize="10" fill="currentColor">{format(bar.low)}</text>
+            <text x={Math.max(mid, X(bar.high)) + 4} y={y + 11} fontSize="10" fill="currentColor">{format(bar.high)}</text>
             {segments.map((segment) => {
               const width = Math.abs(X(segment.end) - mid)
               if (width < 1.5) return null
@@ -438,6 +443,33 @@ export function StackedArea({
   )
 }
 
+function confidenceEllipse(xs: number[], ys: number[]): { cx: number; cy: number; rx: number; ry: number; angle: number } | null {
+  if (xs.length < 3) return null
+  const n = xs.length
+  const cx = xs.reduce((sum, value) => sum + value, 0) / n
+  const cy = ys.reduce((sum, value) => sum + value, 0) / n
+  let sxx = 0
+  let syy = 0
+  let sxy = 0
+  for (let i = 0; i < n; i++) {
+    sxx += (xs[i] - cx) ** 2
+    syy += (ys[i] - cy) ** 2
+    sxy += (xs[i] - cx) * (ys[i] - cy)
+  }
+  sxx /= n - 1
+  syy /= n - 1
+  sxy /= n - 1
+  const trace = sxx + syy
+  const det = sxx * syy - sxy * sxy
+  const gap = Math.sqrt(Math.max(0, trace * trace / 4 - det))
+  const l1 = trace / 2 + gap
+  const l2 = trace / 2 - gap
+  if (!(l1 > 0) || !(l2 > 0)) return null
+  const angle = Math.abs(sxy) < 1e-12 ? (sxx >= syy ? 0 : Math.PI / 2) : Math.atan2(l1 - sxx, sxy)
+  const scale = Math.sqrt(5.991) // chi-square 95% with 2 df
+  return { cx, cy, rx: Math.sqrt(l1) * scale, ry: Math.sqrt(l2) * scale, angle }
+}
+
 function formatAxis(value: number): string {
   if (value >= 100) return String(Math.round(value))
   return value.toFixed(2)
@@ -476,6 +508,12 @@ export function ScatterPlane({
       <line x1={pad.l} y1={Y(0)} x2={w - pad.r} y2={Y(0)} stroke="currentColor" opacity="0.3" />
       <line x1={X(0)} y1={pad.t} x2={X(0)} y2={h - pad.b} stroke="currentColor" opacity="0.3" />
       {threshold && <line x1={X(threshold[0])} y1={Y(threshold[1])} x2={X(threshold[2])} y2={Y(threshold[3])} stroke={inkGold} strokeDasharray="4 4" />}
+      {ids.map((id) => {
+        const cloud = points.filter((point) => point.strategyId === id)
+        const ellipse = confidenceEllipse(cloud.map((point) => point.incrementalEffect), cloud.map((point) => point.incrementalCost))
+        if (!ellipse) return null
+        return <ellipse key={`e-${id}`} cx={X(ellipse.cx)} cy={Y(ellipse.cy)} rx={Math.abs(X(ellipse.cx + ellipse.rx) - X(ellipse.cx))} ry={Math.abs(Y(ellipse.cy + ellipse.ry) - Y(ellipse.cy))} fill="none" stroke={colors[id] ?? inkGreen} strokeWidth="1.4" opacity="0.85" transform={`rotate(${-ellipse.angle * 180 / Math.PI} ${X(ellipse.cx)} ${Y(ellipse.cy)})`} />
+      })}
       {points.map((point, index) => (
         <circle key={index} cx={X(point.incrementalEffect)} cy={Y(point.incrementalCost)} r="2.4" fill={colors[point.strategyId] ?? inkGreen} opacity="0.55" />
       ))}

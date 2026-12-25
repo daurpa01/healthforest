@@ -1,4 +1,9 @@
-import type { DecisionRule, PayoffDef, PayoffMap } from './types'
+import type { DecisionRule, EffectDirection, PayoffDef, PayoffMap } from './types'
+
+/** Signed effect used for ranking: minimizing DALYs is the same decision as maximizing −DALYs. */
+export function signedEffect(effect: number, direction: EffectDirection = 'maximize'): number {
+  return direction === 'minimize' ? -effect : effect
+}
 
 export function payoffIds(payoffs: PayoffDef[]): string[] {
   return payoffs.map((p) => p.id)
@@ -30,25 +35,26 @@ export function effectId(payoffs: PayoffDef[]): string {
   return payoffs.find((p) => p.role === 'effect')?.id ?? 'effect'
 }
 
-export function netMonetaryBenefit(effect: number, cost: number, wtp: number): number {
-  return effect * wtp - cost
+export function netMonetaryBenefit(effect: number, cost: number, wtp: number, direction: EffectDirection = 'maximize'): number {
+  return signedEffect(effect, direction) * wtp - cost
 }
 
-export function netHealthBenefit(effect: number, cost: number, wtp: number): number {
-  if (wtp === 0) return effect
-  return effect - cost / wtp
+export function netHealthBenefit(effect: number, cost: number, wtp: number, direction: EffectDirection = 'maximize'): number {
+  const signed = signedEffect(effect, direction)
+  if (wtp === 0) return signed
+  return signed - cost / wtp
 }
 
-export function decisionScore(cost: number, effect: number, rule: DecisionRule, wtp: number): number {
+export function decisionScore(cost: number, effect: number, rule: DecisionRule, wtp: number, direction: EffectDirection = 'maximize'): number {
   switch (rule) {
     case 'cost':
       return -cost
     case 'effect':
-      return effect
+      return signedEffect(effect, direction)
     case 'nhb':
-      return netHealthBenefit(effect, cost, wtp)
+      return netHealthBenefit(effect, cost, wtp, direction)
     case 'nmb':
     default:
-      return netMonetaryBenefit(effect, cost, wtp)
+      return netMonetaryBenefit(effect, cost, wtp, direction)
   }
 }

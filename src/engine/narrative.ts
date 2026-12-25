@@ -36,19 +36,21 @@ export function readCea(cea: CeaResult): CeaReading {
   const dominated = cea.strategies.filter((strategy) => strategy.status === 'strong')
   const extended = cea.strategies.filter((strategy) => strategy.status === 'extended')
   const others = cea.strategies.filter((strategy) => strategy.id !== optimal.id)
+  const minimize = cea.effectDirection === 'minimize'
+  const gain = minimize ? -(incrementalEffect ?? 0) : (incrementalEffect ?? 0)
+  const decisionIcer = incrementalCost !== null && Math.abs(gain) > EPS ? incrementalCost / gain : icer
   const dominatesAll =
     others.length > 0 &&
-    others.every(
-      (strategy) =>
-        optimal.cost <= strategy.cost + EPS &&
-        optimal.effect >= strategy.effect - EPS &&
-        (optimal.cost < strategy.cost - EPS || optimal.effect > strategy.effect + EPS),
-    )
+    others.every((strategy) => {
+      const better = minimize ? optimal.effect <= strategy.effect + EPS : optimal.effect >= strategy.effect - EPS
+      const strictBetter = minimize ? optimal.effect < strategy.effect - EPS : optimal.effect > strategy.effect + EPS
+      return optimal.cost <= strategy.cost + EPS && better && (optimal.cost < strategy.cost - EPS || strictBetter)
+    })
   let tone: ReadingTone = 'cheapest'
   if (cea.strategies.length <= 1) tone = 'only'
   else if (dominatesAll) tone = 'dominant'
-  else if (comparator && incrementalCost !== null && incrementalCost < -EPS && (incrementalEffect ?? 0) > EPS) tone = 'saves-and-gains'
-  else if (comparator && icer !== null && icer <= cea.wtp + 1e-6) tone = 'worth-it'
+  else if (comparator && incrementalCost !== null && incrementalCost < -EPS && gain > EPS) tone = 'saves-and-gains'
+  else if (comparator && decisionIcer !== null && decisionIcer <= cea.wtp + 1e-6 && gain > EPS) tone = 'worth-it'
   return {
     byCost,
     optimal,

@@ -48,6 +48,19 @@ export function displace(baseline: number[], incomingIndex: number, share: numbe
   return next.map((value, index) => (index === incomingIndex ? share : others > 0 ? (value / others) * room : 0))
 }
 
+/** Current world keeps the first strategy; the new world shifts share toward the last one across the horizon. */
+export function sharesFromStrategies(count: number, horizon: number): { currentShares: number[][]; newShares: number[][] } {
+  const years = Math.max(1, Math.floor(horizon) || 5)
+  const n = Math.max(1, count)
+  const currentShares = Array.from({ length: years }, () => Array.from({ length: n }, (_, index) => (index === 0 ? 1 : 0)))
+  const newShares = Array.from({ length: years }, (_, year) => {
+    if (n < 2) return [1]
+    const share = 0.1 + (0.5 * year) / Math.max(1, years - 1)
+    return Array.from({ length: n }, (_, index) => (index === n - 1 ? share : index === 0 ? 1 - share : 0))
+  })
+  return { currentShares, newShares }
+}
+
 export function runBia(bia: BiaModel): BiaResult {
   const horizon = Math.max(1, Math.floor(bia.horizonYears))
   const strategies = bia.strategies

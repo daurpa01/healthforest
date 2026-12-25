@@ -220,6 +220,12 @@ function bind(state: ScopeState): RuntimeScope {
   const evalScope: EvalScope = {
     tables: state.tables,
     warnings: state.warnings,
+    dist(name: string) {
+      const variable = state.model.variables.find((item) => item.name === name)
+      if (!variable?.distribution) throw new EngineError('unknown-distribution', name)
+      const args = (state.argAst.get(variable.name) ?? []).map((ast) => evaluate(ast, evalScope))
+      return distributionMean(variable.distribution, args)
+    },
     get(name: string) {
       if (name in state.keywords) return state.keywords[name]
       const folded = name.toLowerCase()

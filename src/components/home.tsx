@@ -44,6 +44,7 @@ export function HomeView() {
               void import('../../examples/arbol2.trex?raw').then((mod) => {
                 const model = importTrex(mod.default)
                 model.name = lang === 'en' ? 'Vaccination example (imported from TreeAge)' : 'Ejemplo de vacunación (importado de TreeAge)'
+                if (model.importNotes?.length) model.importNotes = model.importNotes
                 model.description = 'Uribe-Parra D.'
                 model.tree = { ...model.tree, notes: 'Uribe-Parra D.' }
                 app.load(model, 'tree')

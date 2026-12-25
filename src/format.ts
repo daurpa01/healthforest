@@ -30,6 +30,18 @@ export function formatMoney(value: number, symbol: string, digits: number, lang:
   return `${sign}${symbol}${formatNum(Math.abs(value), digits, lang)}`
 }
 
+/** Readable COP scale for prose. Tables keep the exact amount. */
+export function formatMoneyScale(value: number, symbol: string, lang: Lang): string {
+  const abs = Math.abs(value)
+  if (abs >= 1e9) return `${formatMoney(value / 1e9, symbol, 2, lang)} ${lang === 'es' ? 'mil millones' : 'billion'}`
+  if (abs >= 1e6) return `${formatMoney(value / 1e6, symbol, 2, lang)} ${lang === 'es' ? 'millones' : 'million'}`
+  return formatMoney(value, symbol, abs >= 100 ? 0 : 2, lang)
+}
+
+export function safeFileName(name: string): string {
+  return name.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^-|-$/g, '') || 'healthforest'
+}
+
 export function formatIcer(value: number | null, symbol: string, digits: number, lang: Lang): string {
   if (value === null || !Number.isFinite(value)) return '—'
   return formatMoney(value, symbol, digits, lang)
