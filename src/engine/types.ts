@@ -212,6 +212,8 @@ export interface GraphStyle {
 }
 
 export type DecisionRule = 'nmb' | 'nhb' | 'effect' | 'cost'
+/** maximize = more effect is better (QALYs, life years). minimize = less effect is better (DALYs, events, deaths). */
+export type EffectDirection = 'maximize' | 'minimize'
 
 export interface Preferences {
   wtp: number
@@ -220,6 +222,8 @@ export interface Preferences {
   decimals: number
   probabilityDecimals: number
   decisionRule: DecisionRule
+  /** Whether a larger effect is better. Missing means maximize, so older saved models stay unchanged. */
+  effectDirection?: EffectDirection
   /** Scale chance-node probabilities that do not use "#". Markov models keep their own rules. */
   normalizeProbabilities: boolean
   /** Branch id of the reference strategy. Empty = first root branch. */
@@ -288,6 +292,8 @@ export interface HealthModel {
   clones: CloneMaster[]
   tree: TreeNode
   bia: BiaModel
+  /** Notes from the last TreeAge import. Shown in the workspace; not required to run the model. */
+  importNotes?: string[]
 }
 
 export type PayoffMap = Record<PayoffId, number>

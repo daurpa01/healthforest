@@ -1,5 +1,5 @@
 import { blankModel, pay } from '../model/defaults'
-import type { DistributionSpec, HealthModel, MarkovState, TreeNode, Variable } from './types'
+import type { DirichletDist, DistributionSpec, HealthModel, MarkovState, TreeNode, Variable } from './types'
 
 export interface TrexImportNotes {
   warnings: string[]
@@ -67,7 +67,9 @@ export function importTrex(xml: string, options: { name?: string } = {}): Health
     if (!variables.some((item) => item.name === name)) variables.push({ name, expression: value, description: undefined, low: undefined, high: undefined })
   }
   if (!rootNode) throw new Error('trex-no-tree')
-  const distributions = childrenNamed(treeEl, 'Distribution').map(convertDistribution)
+  const converted = childrenNamed(treeEl, 'Distribution').map((el) => convertDistribution(el, notes))
+  const distributions = converted.filter((dist): dist is { name: string; type: string; spec: DistributionSpec } => Boolean(dist.spec))
+  const dirichlet: DirichletDist[] = converted.flatMap((dist) => (dist.dirichlet ? [dist.dirichlet] : []))
   for (const dist of distributions) {
     if (!variables.some((item) => item.name === dist.name)) {
       variables.push({ name: dist.name, expression: '', description: dist.type, low: undefined, high: undefined, distribution: dist.spec })
@@ -82,14 +84,21 @@ export function importTrex(xml: string, options: { name?: string } = {}): Health
   model.name = options.name ?? rootNode.attrs.Label ?? rootNode.attrs.NameID ?? 'TreeAge'
   model.description =
     'Importado de TreeAge (.trex). annuity y discount son valor presente. Las tablas se consultan con nombre[edad].'
-  model.tree = convertNode(rootNode, variableNames, true)
+  model.tree = convertNode(rootNode, variableNames, true, notes, preferences)
   model.variables = variables
-  model.tables = childrenNamed(treeEl, 'Table').map(convertTable)
+  model.dirichlet = dirichlet
+  model.tables = childrenNamed(treeEl, 'Table').map((table) => convertTable(table, notes))
   model.preferences.currencySymbol = preferences.get('currencySymbol') || '$'
   model.preferences.decimals = Number(preferences.get('forPayoff1evDecPlaces') ?? 2)
   const samples = Number(preferences.get('monteNumSamples') || preferences.get('monteNumTrials') || 0)
   if (samples > 0) model.preferences.psaTrials = samples
-  model.preferences.wtp = importedWtp(preferences, variables) ?? 5000
+  const imported = importedWtp(preferences, variables)
+  if (imported === null) {
+    model.preferences.wtp = 5000
+    notes.push('El archivo no trae umbral de pago (willingnessToPay). Se asume 5000.')
+  } else {
+    model.preferences.wtp = imported
+  }
   if (model.preferences.wtp > model.preferences.wtpMax) model.preferences.wtpMax = model.preferences.wtp
   model.preferences.referenceStrategyId = model.tree.branches[0]?.id
   const payoff2 = preferences.get('forPayoff2unitsText')
@@ -97,9 +106,58 @@ export function importTrex(xml: string, options: { name?: string } = {}): Health
     const effect = model.payoffs.find((item) => item.role === 'effect')
     if (effect) effect.label = payoff2
   }
+  const opt2 = (preferences.get('optType2') ?? '').toLowerCase()
+  if (opt2.includes('low')) model.preferences.effectDirection = 'minimize'
   model.payoffs.find((item) => item.role === 'cost')!.label = 'Costo'
-  void notes
+  const extraPayoffs = new Set<string>()
+  collectPayoffIds(model.tree, extraPayoffs)
+  for (const id of extraPayoffs) {
+    if (!model.payoffs.some((item) => item.id === id)) model.payoffs.push({ id, label: id, role: 'other' })
+  }
+  if (samples === 0 && distributions.length === 0 && dirichlet.length === 0) {
+    notes.push('El archivo no define distribuciones. El Monte Carlo del .trex no está activado.')
+  }
+  model.importNotes = notes
   return model
+}
+
+/** Write a TreeAge-readable .trex for the current decision tree, variables, tables and distributions. */
+export function exportTrex(model: HealthModel): string {
+  const prefs = [
+    prefXml('currencySymbol', model.preferences.currencySymbol),
+    prefXml('willingnessToPay', String(model.preferences.wtp)),
+    prefXml('forPayoff2unitsText', model.payoffs.find((item) => item.role === 'effect')?.label ?? 'AVAC'),
+    prefXml('optType2', model.preferences.effectDirection === 'minimize' ? 'opt_low' : 'opt_high'),
+  ].join('')
+  const variables = model.variables.map((variable) => `<Variable NameID="${xmlAttr(variable.name)}" Label="${xmlAttr(variable.description ?? variable.name)}"/>`).join('')
+  const tables = model.tables.map((table) => {
+    const rows = table.rows.map((row) => `<Row Index="${row[0]}" Values="${row.slice(1).join(';')}"/>`).join('')
+    return `<Table NameID="${xmlAttr(table.name)}" LookupMethod="${table.interpolate ? 'Interpolate' : 'Exact'}">${rows}</Table>`
+  }).join('')
+  const distributions = model.variables.filter((variable) => variable.distribution).map((variable) => {
+    const spec = variable.distribution!
+    const params = spec.args.map((arg, index) => `<Parameter Name="p${index + 1}" Value="${xmlAttr(arg)}"/>`).join('')
+    return `<Distribution NameID="${xmlAttr(variable.name)}" Type="${xmlAttr(spec.type)}">${params}</Distribution>`
+  }).join('')
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<tree:Tree xmlns:tree="http://www.treeage.com/modeldefs/tree">${nodeXml(model.tree)}${variables}${tables}${distributions}<PreferenceSet>${prefs}</PreferenceSet></tree:Tree>`
+}
+
+function nodeXml(node: TreeNode, probability?: string): string {
+  const type = node.type === 'decision' ? 'DecisionNode' : node.type === 'chance' ? 'ChanceNode' : node.type === 'markov' ? 'MarkovNode' : node.type === 'logic' ? 'LogicNode' : node.type === 'clone' ? 'CloneNode' : 'TerminalNode'
+  const defs = (node.definitions ?? []).map((def) => `<Definition Variable="${xmlAttr(def.name)}" Value="${xmlAttr(def.expression)}"/>`).join('')
+  const prob = probability !== undefined ? `<Prob Value="${xmlAttr(probability)}"/>` : ''
+  const payoffs = `<Payoff Set="1" Value="${xmlAttr(node.payoffs.cost ?? '0')}"/><Payoff Set="2" Value="${xmlAttr(node.payoffs.effect ?? '0')}"/>`
+  const kids = node.branches.map((branch) => nodeXml(branch.child, branch.probability)).join('')
+  const markov = node.markov ? `<Termination Value="${xmlAttr(node.markov.termination || `_stage = ${node.markov.cycles}`)}"/>` : ''
+  return `<Node NodeType="${type}" Label="${xmlAttr(node.name)}" NameID="${xmlAttr(node.id)}">${prob}${defs}${payoffs}${kids}${markov}</Node>`
+}
+
+function prefXml(name: string, value: string): string {
+  return `<Preference Name="${xmlAttr(name)}" Value="${xmlAttr(value)}"/>`
+}
+
+function xmlAttr(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 }
 
 /** TreeAge stores the cost-effectiveness threshold as willingnessToPay. A bare number is kept; a variable is resolved when its expression is numeric. */
@@ -131,9 +189,9 @@ export function trexNotes(xml: string): TrexImportNotes {
   }
 }
 
-function convertNode(el: XmlEl, variableNames: Set<string>, isRoot: boolean): TreeNode {
+function convertNode(el: XmlEl, variableNames: Set<string>, isRoot: boolean, notes: string[], preferences: Map<string, string>): TreeNode {
   const type = NODE_TYPES[el.attrs.NodeType ?? ''] ?? 'chance'
-  if (type === 'markov') return convertMarkov(el, variableNames)
+  if (type === 'markov') return convertMarkov(el, variableNames, notes, preferences)
   const definitions = childrenNamed(el, 'Definition')
     .filter((def) => !(isRoot && variableNames.has(def.attrs.Variable ?? '')))
     .map((def) => ({ name: def.attrs.Variable ?? 'x', expression: translateTreeAgeFormula(def.attrs.Value ?? '0') }))
@@ -146,7 +204,7 @@ function convertNode(el: XmlEl, variableNames: Set<string>, isRoot: boolean): Tr
       label: labelOf(child),
       probability,
       payoffs: pay(),
-      child: convertNode(child, variableNames, false),
+      child: convertNode(child, variableNames, false, notes, preferences),
     }
   })
   const node: TreeNode = {
@@ -169,10 +227,22 @@ function convertNode(el: XmlEl, variableNames: Set<string>, isRoot: boolean): Tr
   return node
 }
 
-function convertMarkov(el: XmlEl, variableNames: Set<string>): TreeNode {
+function convertMarkov(el: XmlEl, variableNames: Set<string>, notes: string[], preferences: Map<string, string>): TreeNode {
   const termination = translateTreeAgeFormula(childrenNamed(el, 'Termination')[0]?.attrs.Value ?? '')
-  const cycles = Number(termination.match(/_stage\s*=\s*(\d+(?:\.\d+)?)/)?.[1] ?? 10)
-  const states = childrenNamed(el, 'Node').filter(isMarkovState).map((child) => convertState(child, variableNames))
+  const parsed = cyclesFromTermination(termination)
+  if (termination && parsed === null) {
+    notes.push(`Markov «${labelOf(el)}»: no se pudo leer la condición de parada «${termination}». Se dejan 10 ciclos y la condición queda escrita.`)
+  }
+  const cycles = parsed ?? 10
+  const states = childrenNamed(el, 'Node').filter(isMarkovState).map((child) => convertState(child, variableNames, notes, preferences))
+  const discountCost = prefNumber(preferences, ['forPayoff1discountRate', 'markovDiscountRate1', 'discountRate1', 'discountRate'])
+  const discountEffect = prefNumber(preferences, ['forPayoff2discountRate', 'markovDiscountRate2', 'discountRate2'])
+  const cycleLength = prefNumber(preferences, ['cycleLength', 'markovCycleLength', 'markovCycleLen']) ?? 1
+  const startAge = prefNumber(preferences, ['startingAge', 'markovStartAge', 'startAge']) ?? 0
+  const half = prefFlag(preferences, ['halfCycleCorrection', 'markovHalfCycleCorrection', 'useHalfCycleCorrection', 'markovUseHalfCycleCorrection'])
+  if (discountCost === null && discountEffect === null) {
+    notes.push(`Markov «${labelOf(el)}»: el archivo no trae tasas de descuento. Quedan en 0.`)
+  }
   return {
     id: safeId(el.attrs['xmi:id'] || el.attrs.NameID || 'markov'),
     type: 'markov',
@@ -181,11 +251,11 @@ function convertMarkov(el: XmlEl, variableNames: Set<string>): TreeNode {
     branches: [],
     markov: {
       cycles: Number.isFinite(cycles) && cycles > 0 ? cycles : 10,
-      cycleLength: 1,
-      startAge: 0,
-      method: 'traditional',
-      discountTiming: 'start',
-      discountRates: { cost: 0, effect: 0 },
+      cycleLength,
+      startAge,
+      method: half ? 'wcc' : 'traditional',
+      discountTiming: half ? 'mid' : 'start',
+      discountRates: { cost: discountCost ?? 0, effect: discountEffect ?? discountCost ?? 0 },
       termination: termination || undefined,
       initialProbabilities: states.map((state) => ({ stateId: state.id, probability: state.probability })),
       states: states.map(({ probability: _probability, ...state }) => state),
@@ -194,12 +264,41 @@ function convertMarkov(el: XmlEl, variableNames: Set<string>): TreeNode {
   }
 }
 
+function cyclesFromTermination(termination: string): number | null {
+  if (!termination.trim()) return null
+  const ge = termination.match(/_stage\s*>=\s*(\d+(?:\.\d+)?)/)
+  if (ge) return Number(ge[1])
+  const gt = termination.match(/_stage\s*>\s*(\d+(?:\.\d+)?)/)
+  if (gt) return Number(gt[1]) + 1
+  const eq = termination.match(/_stage\s*=\s*(\d+(?:\.\d+)?)/)
+  if (eq) return Number(eq[1])
+  return null
+}
+
+function prefNumber(preferences: Map<string, string>, names: string[]): number | null {
+  for (const name of names) {
+    const raw = preferences.get(name)
+    if (raw === undefined || raw === '') continue
+    const value = Number(raw)
+    if (Number.isFinite(value)) return value
+  }
+  return null
+}
+
+function prefFlag(preferences: Map<string, string>, names: string[]): boolean {
+  for (const name of names) {
+    const raw = (preferences.get(name) ?? '').toLowerCase()
+    if (raw === 'true' || raw === '1' || raw === 'yes') return true
+  }
+  return false
+}
+
 function isMarkovState(el: XmlEl): boolean {
   const data = markovData(el)
   return Boolean(data) || el.attrs.NodeType === 'TerminalNode'
 }
 
-function convertState(el: XmlEl, variableNames: Set<string>): MarkovState & { probability: string } {
+function convertState(el: XmlEl, variableNames: Set<string>, notes: string[], preferences: Map<string, string>): MarkovState & { probability: string } {
   const id = stateKey(labelOf(el))
   const data = markovData(el)
   const kind = data?.attrs['xsi:type'] ?? ''
@@ -219,12 +318,12 @@ function convertState(el: XmlEl, variableNames: Set<string>): MarkovState & { pr
     cycle: pay(),
     event: pay(),
     transitions: [],
-    transitionTree: transitionNodes.length ? transitionRoot(el, variableNames) : undefined,
+    transitionTree: transitionNodes.length ? transitionRoot(el, variableNames, notes, preferences) : undefined,
   }
 }
 
-function transitionRoot(state: XmlEl, variableNames: Set<string>): TreeNode {
-  const node = convertNode({ ...state, attrs: { ...state.attrs, NodeType: 'ChanceNode' } }, variableNames, false)
+function transitionRoot(state: XmlEl, variableNames: Set<string>, notes: string[], preferences: Map<string, string>): TreeNode {
+  const node = convertNode({ ...state, attrs: { ...state.attrs, NodeType: 'ChanceNode' } }, variableNames, false, notes, preferences)
   node.payoffs = pay()
   return node
 }
@@ -252,29 +351,77 @@ function markovData(el: XmlEl): XmlEl | undefined {
   return el.children.find((child) => child.name === 'MarkovData')
 }
 
-function convertTable(el: XmlEl) {
+function convertTable(el: XmlEl, notes: string[]) {
   const rows = childrenNamed(el, 'Row').map((row) => [Number(row.attrs.Index), ...String(row.attrs.Values ?? '0').split(';').map(Number)])
+  const width = Math.max(1, ...rows.map((row) => row.length - 1))
+  const columns = ['index', ...Array.from({ length: width }, (_, index) => (index === 0 ? 'value' : `value${index + 1}`))]
+  if (width > 1) notes.push(`Tabla «${el.attrs.NameID || 'tabla'}»: se importaron ${width} columnas de valor.`)
   return {
     name: el.attrs.NameID || 'tabla',
-    columns: ['index', 'value'],
-    rows,
+    columns,
+    rows: rows.map((row) => columns.map((_, index) => row[index] ?? 0)),
     interpolate: (el.attrs.LookupMethod ?? '').toLowerCase().includes('interpolat'),
   }
 }
 
-function convertDistribution(el: XmlEl): { name: string; type: string; spec: DistributionSpec } {
-  const params = new Map(childrenNamed(el, 'Parameter').map((item) => [item.attrs.Name ?? '', translateTreeAgeFormula(item.attrs.Value ?? '0')]))
-  const declared = (el.attrs.Type ?? '').toLowerCase()
+function convertDistribution(el: XmlEl, notes: string[]): { name: string; type: string; spec?: DistributionSpec; dirichlet?: DirichletDist } {
+  const params = new Map(childrenNamed(el, 'Parameter').map((item) => [(item.attrs.Name ?? '').toLowerCase(), translateTreeAgeFormula(item.attrs.Value ?? '0')]))
+  const declared = (el.attrs.Type ?? '').toLowerCase().replace(/[^a-z]/g, '')
   const name = el.attrs.NameID || 'dist'
-  if (declared === 'beta' || params.has('alpha') && params.has('beta') && !params.has('lambda')) {
-    return { name, type: 'beta', spec: { type: 'beta', args: [params.get('alpha') ?? '1', params.get('beta') ?? '1'] } }
+  const pick = (...keys: string[]) => {
+    for (const key of keys) if (params.has(key)) return params.get(key)!
+    return undefined
   }
-  if (declared === 'gamma' || params.has('lambda') || (params.has('alpha') && !params.has('mean'))) {
-    const alpha = params.get('alpha') ?? '1'
-    const lambda = params.get('lambda') ?? '1'
+  if (declared === 'dirichlet' || [...params.keys()].some((key) => /^alpha\d+$/.test(key))) {
+    const alphas = [...params.entries()]
+      .filter(([key]) => key.startsWith('alpha'))
+      .sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))
+      .map(([, value]) => value)
+    if (alphas.length < 2) {
+      notes.push(`Distribución Dirichlet «${name}» sin alfas suficientes. No se inventó otra distribución.`)
+      return { name, type: 'dirichlet' }
+    }
+    notes.push(`Dirichlet «${name}»: se importaron ${alphas.length} alfas. Asigne los destinos en Datos si el archivo no los nombra.`)
+    return { name, type: 'dirichlet', dirichlet: { name, alphas, targets: alphas.map((_, index) => `${name}_${index + 1}`), sampleRate: 'trial' } }
+  }
+  if (declared === 'beta' || (params.has('alpha') && params.has('beta') && !params.has('lambda') && declared !== 'gamma')) {
+    return { name, type: 'beta', spec: { type: 'beta', args: [pick('alpha') ?? '1', pick('beta') ?? '1'] } }
+  }
+  if (declared === 'gamma' || params.has('lambda') || (params.has('alpha') && !params.has('mean') && declared !== 'beta')) {
+    const alpha = pick('alpha') ?? '1'
+    const lambda = pick('lambda') ?? '1'
     return { name, type: 'gamma', spec: { type: 'gamma', args: [alpha, `(1/(${lambda}))`] } }
   }
-  return { name, type: declared || 'normal', spec: { type: 'normal', args: [params.get('mean') ?? '0', params.get('stddev') ?? params.get('sd') ?? '1'] } }
+  if (declared === 'lognormal' || declared === 'lognorm') {
+    return { name, type: 'lognormal', spec: { type: 'lognormal', args: [pick('mean', 'meanlog', 'mu') ?? '0', pick('stddev', 'sd', 'stdlog', 'sigma') ?? '1'] } }
+  }
+  if (declared === 'triangular' || declared === 'triangle') {
+    return { name, type: 'triangular', spec: { type: 'triangular', args: [pick('min', 'minimum', 'low') ?? '0', pick('likeliest', 'mode', 'peak') ?? '0.5', pick('max', 'maximum', 'high') ?? '1'] } }
+  }
+  if (declared === 'uniform') {
+    return { name, type: 'uniform', spec: { type: 'uniform', args: [pick('min', 'minimum', 'low') ?? '0', pick('max', 'maximum', 'high') ?? '1'] } }
+  }
+  if (declared === 'normal' || declared === '' || params.has('mean')) {
+    return { name, type: 'normal', spec: { type: 'normal', args: [pick('mean') ?? '0', pick('stddev', 'sd') ?? '1'] } }
+  }
+  notes.push(`Distribución «${name}» de tipo «${el.attrs.Type || 'desconocido'}» no está soportada. No se sustituyó por normal(0, 1).`)
+  return { name, type: declared || 'unknown' }
+}
+
+function collectPayoffIds(node: TreeNode, into: Set<string>) {
+  for (const key of Object.keys(node.payoffs)) if (key !== 'cost' && key !== 'effect') into.add(key)
+  for (const branch of node.branches) {
+    for (const key of Object.keys(branch.payoffs)) if (key !== 'cost' && key !== 'effect') into.add(key)
+    collectPayoffIds(branch.child, into)
+  }
+  if (node.markov) {
+    for (const state of node.markov.states) {
+      for (const bag of [state.initial, state.incremental, state.final]) {
+        for (const key of Object.keys(bag)) if (key !== 'cost' && key !== 'effect') into.add(key)
+      }
+      if (state.transitionTree) collectPayoffIds(state.transitionTree, into)
+    }
+  }
 }
 
 function stateKey(label: string): string {

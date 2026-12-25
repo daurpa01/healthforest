@@ -76,6 +76,7 @@ export function preferences(partial: Partial<Preferences> = {}): Preferences {
     decimals: 2,
     probabilityDecimals: 2,
     decisionRule: 'nmb',
+    effectDirection: 'maximize',
     normalizeProbabilities: false,
     psaTrials: 1000,
     psaSeed: 1,

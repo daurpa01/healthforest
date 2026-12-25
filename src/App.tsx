@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { rollbackView } from './engine/display'
 import { importTrex } from './engine/trex'
 import { normalizeModel } from './model/defaults'
-import { readTree, writeTree } from './model/treeops'
+import { findNode, readTree, writeTree } from './model/treeops'
 import { StoreProvider, useApp, type View } from './model/store'
 import { downloadBlob, svgToPdf, svgToPng } from './export'
 import { isEngineError } from './engine/errors'
@@ -124,6 +124,7 @@ function Shell() {
                 const model = importTrex(text)
                 model.name = file.name.replace(/\.trex$/i, '')
                 app.load(model)
+                if (model.importNotes?.length) window.alert(`${t(lang, 'importNotes')}:\n${model.importNotes.join('\n')}`)
               } else app.load(normalizeModel(JSON.parse(text)))
             } catch (error) {
               const detail = error instanceof Error ? error.message : ''
@@ -132,7 +133,7 @@ function Shell() {
           }} />
         </header>
         {!app.analysis.ok && app.view !== 'home' && (
-          <div className="banner">{tError(lang, app.analysis.error && typeof app.analysis.error === 'object' && 'code' in app.analysis.error ? String((app.analysis.error as { code: string }).code) : 'syntax', app.analysis.error instanceof Error ? app.analysis.error.message : '')}</div>
+          <div className="banner">{isEngineError(app.analysis.error) ? tError(lang, app.analysis.error.code, app.analysis.error.detail ?? '') : tError(lang, 'syntax', app.analysis.error instanceof Error ? app.analysis.error.message : '')}</div>
         )}
         <div className="content">
           {app.view === 'home' && <HomeView />}
@@ -151,6 +152,17 @@ function Shell() {
                     <button className="btn btn-tiny" onClick={() => app.setFocus({ kind: 'main' })}>{t(lang, 'backToTree')}</button>
                     <div>{t(lang, 'editingTransition')}</div>
                   </div>
+                )}
+                {app.analysis.ok && app.analysis.roll.warnings.some((warning) => warning.code === 'probability-sum' || warning.code === 'negative-probability') && (
+                  <div className="banner">
+                    {app.analysis.roll.warnings
+                      .filter((warning) => warning.code === 'probability-sum' || warning.code === 'negative-probability')
+                      .map((warning) => t(lang, 'probWarn', { name: findNode(tree, warning.nodeId ?? '')?.name ?? warning.nodeId ?? '', detail: warning.detail ?? '' }))
+                      .join(' ')}
+                  </div>
+                )}
+                {app.model.importNotes && app.model.importNotes.length > 0 && (
+                  <div className="banner">{t(lang, 'importNotes')}: {app.model.importNotes.join(' ')}</div>
                 )}
                 <TreeCanvas
                   tree={tree}

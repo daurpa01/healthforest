@@ -12,24 +12,36 @@ const DIST: DistType[] = ['normal', 'beta', 'gamma', 'gammaMeanSd', 'lognormal',
 export function Outline() {
   const app = useApp()
   const tree = readTree(app.model, app.focus)
+  const [query, setQuery] = useState('')
   return (
     <div>
-      <OutlineNode node={tree} depth={0} />
+      <label className="field">
+        <span>{t(app.lang, 'searchNodes')}</span>
+        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t(app.lang, 'searchNodes')} />
+      </label>
+      <OutlineNode node={tree} depth={0} query={query.trim().toLowerCase()} />
     </div>
   )
 }
 
-function OutlineNode({ node, depth }: { node: TreeNode; depth: number }) {
+function nodeMatches(node: TreeNode, query: string): boolean {
+  if (!query) return true
+  if (node.name.toLowerCase().includes(query)) return true
+  return node.branches.some((branch) => branch.label.toLowerCase().includes(query) || nodeMatches(branch.child, query))
+}
+
+function OutlineNode({ node, depth, query }: { node: TreeNode; depth: number; query: string }) {
   const app = useApp()
+  if (!nodeMatches(node, query)) return null
   const active = app.selection?.nodeId === node.id
   return (
     <div>
       <button className={`outline-btn${active ? ' active' : ''}`} style={{ paddingLeft: 8 + depth * 14 }} onClick={() => app.setSelection({ nodeId: node.id })}>
         <i className="tree-mark" style={{ background: app.model.preferences.graph.colors[node.type] }} />
-        <span>{node.name}</span>
+        <span>{node.name || t(app.lang, 'unnamedNode')}</span>
       </button>
       {node.branches.map((branch) => (
-        <OutlineNode key={branch.id} node={branch.child} depth={depth + 1} />
+        <OutlineNode key={branch.id} node={branch.child} depth={depth + 1} query={query} />
       ))}
     </div>
   )
@@ -55,6 +67,33 @@ export function DataPanel() {
             <label className="check">
               <input type="checkbox" checked={table.interpolate} onChange={(event) => app.edit((model) => ({ ...model, tables: model.tables.map((item, i) => (i === index ? { ...item, interpolate: event.target.checked } : item)) }))} />
               {t(lang, 'interpolate')}
+            </label>
+            <div className="btn-row table-head">
+              {table.columns.map((column, columnIndex) => (
+                <input
+                  key={columnIndex}
+                  className="grid-input"
+                  value={column}
+                  aria-label={columnIndex === 0 ? t(lang, 'tableIndex') : t(lang, 'tableValue')}
+                  onChange={(event) => app.edit((model) => ({ ...model, tables: model.tables.map((item, i) => (i === index ? { ...item, columns: item.columns.map((name, c) => (c === columnIndex ? event.target.value : name)) } : item)) }))}
+                />
+              ))}
+            </div>
+            <label className="field">
+              <span>{t(lang, 'pasteTable')}</span>
+              <textarea
+                rows={3}
+                placeholder={t(lang, 'pasteTableHint')}
+                onBlur={(event) => {
+                  const rows = parseTablePaste(event.target.value)
+                  if (!rows.length) return
+                  app.edit((model) => ({
+                    ...model,
+                    tables: model.tables.map((item, i) => (i === index ? { ...item, columns: rows[0].map((_, c) => item.columns[c] ?? (c === 0 ? 'indice' : `valor${c}`)), rows } : item)),
+                  }))
+                  event.target.value = ''
+                }}
+              />
             </label>
             {table.rows.map((row, rowIndex) => (
               <div key={rowIndex} className="btn-row">
@@ -149,14 +188,14 @@ function VariableCard({ variable, index }: { variable: Variable; index: number }
           <option value="">{t(lang, 'distNone')}</option>
           {DIST.map((type) => (
             <option key={type} value={type}>
-              {type}
+              {t(lang, distKey(type))}
             </option>
           ))}
         </select>
       </label>
       {variable.distribution && (
         <Field
-          label="args"
+          label={t(lang, 'distArgs')}
           value={variable.distribution.args.join(', ')}
           onChange={(value) => patch({ distribution: { ...variable.distribution!, args: value.split(',').map((item) => item.trim()) } })}
         />
@@ -236,8 +275,22 @@ function NodeEditor({ node }: { node: TreeNode }) {
           </select>
         </label>
       )}
-      {node.type === 'terminal' && (
-        <Field label="jumpTo" value={node.jumpTo ?? ''} onChange={(jumpTo) => patch({ jumpTo: jumpTo || undefined })} />
+      {node.type === 'terminal' && app.focus.kind === 'transition' && (
+        <Field label={t(lang, 'jumpTo')} value={node.jumpTo ?? ''} onChange={(jumpTo) => patch({ jumpTo: jumpTo || undefined })} />
+      )}
+      {node.type === 'chance' && node.branches.length > 0 && (
+        <div className="section">
+          <h3>{t(lang, 'branchProbabilities')}</h3>
+          {node.branches.map((branch) => (
+            <FormulaField
+              key={branch.id}
+              label={branch.label || branch.child.name}
+              value={branch.probability}
+              onChange={(probability) => patchTree(updateBranchTree(tree, branch.id, { probability }))}
+            />
+          ))}
+          <ProbabilityNote node={node} />
+        </div>
       )}
       <Field label={t(lang, 'notes')} value={node.notes ?? ''} onChange={(notes) => patch({ notes })} />
       <details className="disclosure">
@@ -254,6 +307,14 @@ function NodeEditor({ node }: { node: TreeNode }) {
           {t(lang, 'addDefinition')}
         </button>
       </div>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={Boolean(node.masterId)}
+          onChange={(event) => patch({ masterId: event.target.checked ? node.masterId || freshId('m') : undefined })}
+        />
+        {t(lang, 'master')}
+      </label>
       </details>
       {node.type !== 'terminal' && node.type !== 'clone' && (
         <div className="section">
@@ -277,17 +338,6 @@ function NodeEditor({ node }: { node: TreeNode }) {
           </label>
         </div>
       )}
-      <details className="disclosure">
-        <summary>{t(lang, 'advanced')}</summary>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={Boolean(node.masterId)}
-          onChange={(event) => patch({ masterId: event.target.checked ? node.masterId || freshId('m') : undefined })}
-        />
-        {t(lang, 'master')}
-      </label>
-      </details>
       {node.markov && <MarkovEditor nodeId={node.id} spec={node.markov} />}
       <p className="help">{t(lang, 'formulaHint')} <span className="hint" title={t(lang, 'hintProb')}>?</span></p>
       <p className="help">{t(lang, 'keywords')}</p>
@@ -527,6 +577,52 @@ function replaceDef(node: TreeNode, index: number, def: { name: string; expressi
   return (node.definitions ?? []).map((item, i) => (i === index ? def : item))
 }
 
+function defaultNodeName(type: TreeNode['type']): string {
+  if (type === 'decision') return 'Decisión'
+  if (type === 'chance') return 'Azar'
+  if (type === 'markov') return 'Markov'
+  if (type === 'logic') return 'Condición'
+  if (type === 'clone') return 'Clon'
+  return 'Resultado'
+}
+
+function distKey(type: DistType): 'distNormal' | 'distBeta' | 'distGamma' | 'distGammaMeanSd' | 'distLognormal' | 'distLognormalMeanSd' | 'distUniform' | 'distTriangular' | 'distExponential' | 'distPert' | 'distPoisson' | 'distWeibull' | 'distTable' {
+  const keys = {
+    normal: 'distNormal',
+    beta: 'distBeta',
+    gamma: 'distGamma',
+    gammaMeanSd: 'distGammaMeanSd',
+    lognormal: 'distLognormal',
+    lognormalMeanSd: 'distLognormalMeanSd',
+    uniform: 'distUniform',
+    triangular: 'distTriangular',
+    exponential: 'distExponential',
+    pert: 'distPert',
+    poisson: 'distPoisson',
+    weibull: 'distWeibull',
+    table: 'distTable',
+  } as const
+  return keys[type]
+}
+
+function parseTablePaste(text: string): number[][] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => line.split(/\t|;|,/).map((cell) => Number(cell.trim().replace(',', '.'))))
+    .filter((row) => row.length > 0 && row.every((value) => Number.isFinite(value)))
+}
+
+function ProbabilityNote({ node }: { node: TreeNode }) {
+  const app = useApp()
+  const lang = app.lang
+  if (!app.analysis.ok) return null
+  const warning = app.analysis.roll.warnings.find((item) => item.nodeId === node.id && (item.code === 'probability-sum' || item.code === 'negative-probability'))
+  if (!warning) return null
+  return <p className="banner">{t(lang, 'probWarn', { name: node.name, detail: warning.detail ?? '' })}</p>
+}
+
 function update(tree: TreeNode, id: string, patch: Partial<TreeNode>): TreeNode {
   if (tree.id === id) return { ...tree, ...patch, id: tree.id }
   return { ...tree, branches: tree.branches.map((branch) => ({ ...branch, child: update(branch.child, id, patch) })) }
@@ -541,7 +637,7 @@ function updateBranchTree(tree: TreeNode, branchId: string, patch: Partial<TreeN
 
 function addTyped(tree: TreeNode, parentId: string, type: TreeNode['type']): TreeNode {
   if (tree.id === parentId) {
-    const child = makeNode(type, '')
+    const child = makeNode(type, defaultNodeName(type))
     const hasHash = tree.branches.some((branch) => branch.probability.trim() === '#')
     return {
       ...tree,

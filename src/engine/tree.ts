@@ -196,15 +196,29 @@ function evalClone(node: TreeNode, ctx: Ctx, scope: RuntimeScope): PayoffMap {
 function evalMarkov(node: TreeNode, ctx: Ctx, scope: RuntimeScope): PayoffMap {
   if (!node.markov) throw new EngineError('markov-missing', node.name)
   if (ctx.markovMode === 'microsim') {
-    const result = runMicrosimulation(node.markov, ctx.model, scope, {
-      n: ctx.microsimN,
-      seed: hashSeed(ctx.microsimSeed, node.id),
-    })
+    let result
+    try {
+      result = runMicrosimulation(node.markov, ctx.model, scope, {
+        n: ctx.microsimN,
+        seed: hashSeed(ctx.microsimSeed, node.id),
+      })
+    } catch (error) {
+      if (error instanceof EngineError && error.code === 'initial-probability') throw new EngineError('initial-probability', node.name)
+      throw error
+    }
     ctx.microsim[node.id] = result
     for (const warning of result.warnings) ctx.warnings.push(warning)
     return result.mean
   }
-  const result = runMarkovCohort(node.markov, ctx.model, scope, { rng: ctx.rng })
+  let result
+  try {
+    result = runMarkovCohort(node.markov, ctx.model, scope, { rng: ctx.rng })
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && (error as { code: string }).code === 'initial-probability') {
+      throw new EngineError('initial-probability', node.name)
+    }
+    throw error
+  }
   ctx.markov[node.id] = result
   for (const warning of result.warnings) ctx.warnings.push({ ...warning, nodeId: node.id })
   return result.total
@@ -222,7 +236,7 @@ function bestIndex(totals: PayoffMap[], ctx: Ctx): number {
   let best = 0
   let bestScore = -Infinity
   totals.forEach((pay, index) => {
-    const score = decisionScore(pay[ctx.cost] ?? 0, pay[ctx.effect] ?? 0, rule, wtp)
+    const score = decisionScore(pay[ctx.cost] ?? 0, pay[ctx.effect] ?? 0, rule, wtp, ctx.model.preferences.effectDirection ?? 'maximize')
     if (score > bestScore + 1e-12) {
       bestScore = score
       best = index

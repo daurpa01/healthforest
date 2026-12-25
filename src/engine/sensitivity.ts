@@ -1,5 +1,6 @@
 import { analyzeCea } from './cea'
 import { netMonetaryBenefit } from './payoffs'
+import type { EffectDirection } from './types'
 import { rollback, type StrategyValue } from './tree'
 import type { HealthModel } from './types'
 
@@ -43,6 +44,7 @@ export function tornado(model: HealthModel, outcome: OutcomeKind, strategyId?: s
     if (variable.low === undefined || variable.high === undefined) continue
     const atLow = single(model, { [variable.name]: variable.low }, outcome, strategyId)
     const atHigh = single(model, { [variable.name]: variable.high }, outcome, strategyId)
+    if (!Number.isFinite(atLow) || !Number.isFinite(atHigh)) continue
     bars.push({
       variable: variable.name,
       low: variable.low,
@@ -109,7 +111,7 @@ export function twoWay(
       cells.push({
         x,
         y,
-        value: readOutcome(result.strategies, cea, focus, outcome, model.preferences.wtp),
+        value: readOutcome(result.strategies, cea, focus, outcome, model.preferences.wtp, focus, model.preferences.effectDirection ?? 'maximize'),
         bestId: cea.optimalId,
       })
     }
@@ -126,18 +128,40 @@ export function threshold(
   strategyB: string,
   steps = 40,
 ): number | null {
-  const points = oneWay(model, variable, low, high, steps, 'nmb')
+  const count = Math.max(8, steps)
+  const points = oneWay(model, variable, low, high, count, 'nmb')
   for (let i = 1; i < points.length; i++) {
     const prev = (points[i - 1].values[strategyA] ?? 0) - (points[i - 1].values[strategyB] ?? 0)
     const next = (points[i].values[strategyA] ?? 0) - (points[i].values[strategyB] ?? 0)
-    if (prev === 0) return points[i - 1].x
-    if (prev > 0 !== next > 0) {
-      const span = next - prev
-      const t = span === 0 ? 0 : (0 - prev) / span
-      return points[i - 1].x + t * (points[i].x - points[i - 1].x)
+    if (Math.abs(prev) <= 1e-9) return points[i - 1].x
+    if (prev > 0 !== next > 0 || Math.abs(next) <= 1e-9) {
+      return bisectThreshold(model, variable, points[i - 1].x, points[i].x, strategyA, strategyB)
     }
   }
   return null
+}
+
+function nmbGap(model: HealthModel, variable: string, x: number, strategyA: string, strategyB: string): number {
+  const values = outcomesAt(model, { [variable]: x }, 'nmb')
+  return (values[strategyA] ?? 0) - (values[strategyB] ?? 0)
+}
+
+function bisectThreshold(model: HealthModel, variable: string, low: number, high: number, strategyA: string, strategyB: string): number {
+  let a = low
+  let b = high
+  let fa = nmbGap(model, variable, a, strategyA, strategyB)
+  for (let i = 0; i < 40; i++) {
+    const mid = (a + b) / 2
+    const fm = nmbGap(model, variable, mid, strategyA, strategyB)
+    if (Math.abs(fm) <= 1e-8 || Math.abs(b - a) <= 1e-8) return mid
+    if (fa > 0 === fm > 0) {
+      a = mid
+      fa = fm
+    } else {
+      b = mid
+    }
+  }
+  return (a + b) / 2
 }
 
 function outcomesAt(model: HealthModel, fixed: Record<string, number>, outcome: OutcomeKind, strategyId?: string): Record<string, number> {
@@ -145,7 +169,7 @@ function outcomesAt(model: HealthModel, fixed: Record<string, number>, outcome: 
   const cea = analyzeCea(result.strategies, model.preferences)
   const values: Record<string, number> = {}
   for (const strategy of result.strategies) {
-    values[strategy.id] = readOutcome(result.strategies, cea, strategyId ?? strategy.id, outcome, model.preferences.wtp, strategy.id)
+    values[strategy.id] = readOutcome(result.strategies, cea, strategyId ?? strategy.id, outcome, model.preferences.wtp, strategy.id, model.preferences.effectDirection ?? 'maximize')
   }
   return values
 }
@@ -153,8 +177,12 @@ function outcomesAt(model: HealthModel, fixed: Record<string, number>, outcome: 
 function single(model: HealthModel, fixed: Record<string, number>, outcome: OutcomeKind, strategyId?: string): number {
   const result = rollback(model, { fixed })
   const cea = analyzeCea(result.strategies, model.preferences)
+  if (outcome === 'nmb' && !strategyId) {
+    const optimal = cea.strategies.find((item) => item.id === cea.optimalId)
+    return optimal?.nmb ?? 0
+  }
   const focus = strategyId ?? cea.optimalId
-  return readOutcome(result.strategies, cea, focus, outcome, model.preferences.wtp)
+  return readOutcome(result.strategies, cea, focus, outcome, model.preferences.wtp, focus, model.preferences.effectDirection ?? 'maximize')
 }
 
 function readOutcome(
@@ -164,12 +192,17 @@ function readOutcome(
   outcome: OutcomeKind,
   wtp: number,
   rowId = focus,
+  direction: EffectDirection = 'maximize',
 ): number {
   const strategy = strategies.find((item) => item.id === rowId) ?? strategies.find((item) => item.id === focus)
   if (!strategy) return 0
   if (outcome === 'cost') return strategy.cost
   if (outcome === 'effect') return strategy.effect
-  if (outcome === 'nmb') return netMonetaryBenefit(strategy.effect, strategy.cost, wtp)
+  if (outcome === 'nmb') return netMonetaryBenefit(strategy.effect, strategy.cost, wtp, direction)
   const row = cea.strategies.find((item) => item.id === strategy.id)
-  return row?.icer ?? row?.icerVsReference ?? 0
+  if (!row) return Number.NaN
+  if (row.status === 'strong' || row.status === 'extended') {
+    return row.icerVsReference ?? Number.NaN
+  }
+  return row.icer ?? row.icerVsReference ?? Number.NaN
 }

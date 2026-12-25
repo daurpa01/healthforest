@@ -191,6 +191,12 @@ export function setNodeType(tree: TreeNode, id: string, type: TreeNode['type']):
     const next: TreeNode = { ...node, type }
     if (type === 'markov' && !node.markov) next.markov = defaultMarkov()
     if (type === 'terminal') next.branches = []
+    if (type === 'chance' && node.branches.length > 0) {
+      next.branches = node.branches.map((branch, index) => ({
+        ...branch,
+        probability: index === node.branches.length - 1 ? '#' : (1 / node.branches.length).toFixed(4).replace(/0+$/, '').replace(/\.$/, ''),
+      }))
+    }
     return next
   })
 }

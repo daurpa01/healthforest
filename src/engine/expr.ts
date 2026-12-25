@@ -16,12 +16,15 @@ export interface EvalScope {
   complement?: number
   tables: Map<string, DataTable>
   warnings?: { code: string; detail?: string }[]
+  /** Mean of a named distribution, used by Dist() during a deterministic rollback. */
+  dist?: (name: string) => number
 }
 
 const OPS_CMP = new Set(['<', '>', '<=', '>=', '=', '==', '<>', '!='])
 const FUNCS = new Set([
   'if', 'si', 'lookup', 'tabla', 'min', 'max', 'abs', 'sqrt', 'exp', 'ln', 'log', 'log10',
   'round', 'floor', 'ceil', 'ceiling', 'pow', 'clamp', 'mod', 'discount', 'descuento', 'annuity', 'anualidad',
+  'ratetoprob', 'probtorate', 'probtoprob', 'dist', 'choose', 'sum', 'average', 'int', 'trunc',
 ])
 
 export function parseExpr(input: string): Expr {
@@ -141,10 +144,10 @@ function evalBin(op: string, l: Expr, r: Expr, scope: EvalScope): number {
       return lv >= rv ? 1 : 0
     case '=':
     case '==':
-      return lv === rv ? 1 : 0
+      return nearlyEqual(lv, rv) ? 1 : 0
     case '<>':
     case '!=':
-      return lv !== rv ? 1 : 0
+      return nearlyEqual(lv, rv) ? 0 : 1
     default:
       throw new EngineError('syntax', op)
   }
@@ -158,6 +161,12 @@ function evalCall(name: string, args: Expr[], scope: EvalScope): number {
   }
   if (fn === 'lookup' || fn === 'tabla') {
     return evalLookup(args, scope)
+  }
+  if (fn === 'dist') {
+    if (args.length < 1) throw new EngineError('arity', name)
+    const distName = literalName(args[0])
+    if (!scope.dist) throw new EngineError('unknown-distribution', distName)
+    return scope.dist(distName)
   }
   const values = args.map((a) => evalAst(a, scope))
   switch (fn) {
@@ -176,8 +185,44 @@ function evalCall(name: string, args: Expr[], scope: EvalScope): number {
       return Math.log(need(values, 1, name))
     case 'log10':
       return Math.log10(need(values, 1, name))
-    case 'round':
-      return Math.round(need(values, 1, name))
+    case 'round': {
+      const value = need(values, 1, name)
+      const digits = values.length >= 2 ? values[1] : 0
+      const factor = 10 ** digits
+      return Math.round(value * factor) / factor
+    }
+    case 'int':
+    case 'trunc':
+      return Math.trunc(need(values, 1, name))
+    case 'sum':
+      if (!values.length) throw new EngineError('arity', name)
+      return values.reduce((sum, value) => sum + value, 0)
+    case 'average':
+      if (!values.length) throw new EngineError('arity', name)
+      return values.reduce((sum, value) => sum + value, 0) / values.length
+    case 'choose': {
+      const index = Math.trunc(need(values, 2, name))
+      if (index < 1 || index >= values.length) throw new EngineError('arity', name)
+      return values[index]
+    }
+    case 'ratetoprob': {
+      const rate = need(values, 1, name)
+      const time = values.length >= 2 ? values[1] : 1
+      return 1 - Math.exp(-rate * time)
+    }
+    case 'probtorate': {
+      const prob = need(values, 1, name)
+      const time = values.length >= 2 ? values[1] : 1
+      if (prob >= 1) throw new EngineError('distribution-parameter', name)
+      return -Math.log(1 - prob) / time
+    }
+    case 'probtoprob': {
+      const prob = need(values, 3, name)
+      const from = values[1]
+      const to = values[2]
+      if (from === 0) throw new EngineError('distribution-parameter', name)
+      return 1 - Math.pow(1 - prob, to / from)
+    }
     case 'floor':
       return Math.floor(need(values, 1, name))
     case 'ceil':
@@ -232,7 +277,16 @@ function evalLookup(args: Expr[], scope: EvalScope): number {
   for (const row of rows) {
     if (Math.abs(row[0] - key) <= 1e-9) return row[col] ?? 0
   }
-  if (!table.interpolate || rows.length === 1 || key <= rows[0][0]) return rows[0][col] ?? 0
+  if (!table.interpolate) {
+    if (key < rows[0][0]) return rows[0][col] ?? 0
+    let chosen = rows[0]
+    for (const row of rows) {
+      if (row[0] <= key) chosen = row
+      else break
+    }
+    return chosen[col] ?? 0
+  }
+  if (rows.length === 1 || key <= rows[0][0]) return rows[0][col] ?? 0
   if (key >= rows[rows.length - 1][0]) return rows[rows.length - 1][col] ?? 0
   for (let i = 0; i < rows.length - 1; i++) {
     const a = rows[i]
@@ -244,6 +298,10 @@ function evalLookup(args: Expr[], scope: EvalScope): number {
     }
   }
   return rows[rows.length - 1][col] ?? 0
+}
+
+function nearlyEqual(left: number, right: number): boolean {
+  return Math.abs(left - right) <= 1e-9
 }
 
 function literalName(ast: Expr): string {
@@ -305,26 +363,26 @@ class Parser {
     return left
   }
   parseMul(): Expr {
-    let left = this.parsePow()
+    let left = this.parseUnary()
     for (;;) {
       this.skip()
-      if (this.eat('*')) left = { t: 'bin', op: '*', l: left, r: this.parsePow() }
-      else if (this.eat('/')) left = { t: 'bin', op: '/', l: left, r: this.parsePow() }
+      if (this.eat('*')) left = { t: 'bin', op: '*', l: left, r: this.parseUnary() }
+      else if (this.eat('/')) left = { t: 'bin', op: '/', l: left, r: this.parseUnary() }
       else break
     }
-    return left
-  }
-  parsePow(): Expr {
-    const left = this.parseUnary()
-    this.skip()
-    if (this.eat('^')) return { t: 'bin', op: '^', l: left, r: this.parsePow() }
     return left
   }
   parseUnary(): Expr {
     this.skip()
     if (this.eat('-')) return { t: 'unary', op: '-', x: this.parseUnary() }
     if (this.eat('+')) return this.parseUnary()
-    return this.parsePrimary()
+    return this.parsePow()
+  }
+  parsePow(): Expr {
+    const left = this.parsePrimary()
+    this.skip()
+    if (this.eat('^')) return { t: 'bin', op: '^', l: left, r: this.parseUnary() }
+    return left
   }
   parsePrimary(): Expr {
     this.skip()
@@ -351,7 +409,7 @@ class Parser {
           for (;;) {
             args.push(this.parseOr())
             this.skip()
-            if (this.eat(',')) continue
+            if (this.eat(',') || this.eat(';')) continue
             if (this.eat(close)) break
             throw new EngineError('syntax', ',')
           }

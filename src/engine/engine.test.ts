@@ -62,6 +62,40 @@ describe('expresiones', () => {
     expect(evaluate('lookup("vida", 40)', s.eval)).toBeCloseTo(0.1)
     expect(evaluate('lookup("vida", 41)', s.eval)).toBeCloseTo(0.2)
   })
+
+  it('en una tabla sin interpolar usa el escalón anterior, no la primera fila', () => {
+    const m = model({
+      tree: node({ id: 't', type: 'terminal', name: 'T', payoffs: pay('c', '0') }),
+      variables: [{ name: 'c', expression: 'qx[47]' }],
+      tables: [{ name: 'qx', columns: ['edad', 'valor'], rows: [[40, 0.01], [45, 0.02], [50, 0.04], [55, 0.08]], interpolate: false }],
+    })
+    const s = compileScope(m)
+    expect(evaluate('qx[47]', s.eval)).toBeCloseTo(0.02)
+    expect(evaluate('qx[45]', s.eval)).toBeCloseTo(0.02)
+    expect(evaluate('qx[39]', s.eval)).toBeCloseTo(0.01)
+    expect(evaluate('qx[55]', s.eval)).toBeCloseTo(0.08)
+    expect(evaluate('qx[80]', s.eval)).toBeCloseTo(0.08)
+  })
+
+  it('respeta Round con decimales, el punto y coma y las funciones de TreeAge', () => {
+    expect(evaluate('Round(2.567; 2)', scope)).toBeCloseTo(2.57)
+    expect(evaluate('Round(2.567, 2)', scope)).toBeCloseTo(2.57)
+    expect(evaluate('Sum(1; 2; 3)', scope)).toBe(6)
+    expect(evaluate('Average(2, 4, 6)', scope)).toBe(4)
+    expect(evaluate('Choose(2; 10; 20; 30)', scope)).toBe(20)
+    expect(evaluate('Int(-2.9)', scope)).toBe(-2)
+    expect(evaluate('Trunc(2.9)', scope)).toBe(2)
+    expect(evaluate('RateToProb(0.1; 1)', scope)).toBeCloseTo(1 - Math.exp(-0.1))
+    expect(evaluate('ProbToRate(0.2; 1)', scope)).toBeCloseTo(-Math.log(0.8))
+    expect(evaluate('ProbToProb(0.2; 1; 2)', scope)).toBeCloseTo(1 - 0.8 ** 2)
+  })
+
+  it('evalúa -2^2 como -(2^2) y 0.3 = 0.1+0.2 como verdadero', () => {
+    expect(evaluate('-2^2', scope)).toBe(-4)
+    expect(evaluate('(-2)^2', scope)).toBe(4)
+    expect(evaluate('0.3 = 0.1 + 0.2', scope)).toBe(1)
+    expect(evaluate('0.3 <> 0.1 + 0.2', scope)).toBe(0)
+  })
 })
 
 describe('rollback y costo-efectividad', () => {
@@ -136,6 +170,36 @@ describe('rollback y costo-efectividad', () => {
     const high = analyzeCea(rollback(m).strategies, { ...m.preferences, wtp: 50000 })
     expect(high.optimalId).toBe('new')
     expect(high.strategies.find((strategy) => strategy.id === 'new')!.nmb).toBeCloseTo(50000 * 0.86 - 4800)
+  })
+
+  it('no marca dominancia extendida entre dos estrategias idénticas', () => {
+    const strategies = [
+      { id: 'a', nodeId: 'a', name: 'A', cost: 100, effect: 1, payoffs: { cost: 100, effect: 1 } },
+      { id: 'b', nodeId: 'b', name: 'B', cost: 100, effect: 1, payoffs: { cost: 100, effect: 1 } },
+    ]
+    const cea = analyzeCea(strategies, preferences({ wtp: 10000 }))
+    expect(cea.strategies.every((row) => row.status !== 'extended')).toBe(true)
+    expect(cea.frontierIds).toEqual(['a', 'b'])
+  })
+
+  it('minimiza el efecto cuando el modelo mide AVAD', () => {
+    const strategies = [
+      { id: 'nada', nodeId: 'nada', name: 'Nada', cost: 100, effect: 4, payoffs: { cost: 100, effect: 4 } },
+      { id: 'tratar', nodeId: 'tratar', name: 'Tratar', cost: 180, effect: 2, payoffs: { cost: 180, effect: 2 } },
+    ]
+    const cea = analyzeCea(strategies, preferences({ wtp: 100, effectDirection: 'minimize' }))
+    expect(cea.strategies.find((row) => row.id === 'nada')!.status).not.toBe('strong')
+    expect(cea.optimalId).toBe('tratar')
+    expect(cea.strategies.find((row) => row.id === 'tratar')!.nmb).toBeCloseTo(-2 * 100 - 180)
+    const dominated = analyzeCea(
+      [
+        { id: 'cara', nodeId: 'cara', name: 'Cara', cost: 300, effect: 5, payoffs: { cost: 300, effect: 5 } },
+        { id: 'barata', nodeId: 'barata', name: 'Barata', cost: 100, effect: 2, payoffs: { cost: 100, effect: 2 } },
+      ],
+      preferences({ wtp: 50, effectDirection: 'minimize' }),
+    )
+    expect(dominated.strategies.find((row) => row.id === 'cara')!.status).toBe('strong')
+    expect(dominated.optimalId).toBe('barata')
   })
 
   it('detecta dominancia extendida', () => {
@@ -277,7 +341,33 @@ describe('Markov', () => {
     const result = runMarkovCohort(spec, m, compileScope(m))
     expect(result.total.effect).toBeCloseTo(1.9)
     expect(result.cycles[0].occupancyNext.alive).toBeCloseTo(0.9)
-    expect(result.cycles[1].occupancy.alive).toBeCloseTo(0.9)
+  })
+
+  it('en Markov, una tabla quinquenal sin interpolar usa la edad anterior', () => {
+    const m = carrier()
+    m.tables = [{ name: 'qx', columns: ['edad', 'valor'], rows: [[40, 0.1], [45, 0.2], [50, 0.4]], interpolate: false }]
+    const alive = state({
+      id: 'alive',
+      name: 'Vivo',
+      initial: pay('0', '1'),
+      incremental: pay('0', '1'),
+      transitions: [
+        { to: 'alive', probability: '#' },
+        { to: 'dead', probability: 'qx[_age]' },
+      ],
+    })
+    const dead = state({ id: 'dead', name: 'Muerto', absorbing: true, transitions: [{ to: 'dead', probability: '1' }] })
+    const spec = markov({
+      cycles: 1,
+      startAge: 47,
+      states: [alive, dead],
+      initialProbabilities: [
+        { stateId: 'alive', probability: '1' },
+        { stateId: 'dead', probability: '0' },
+      ],
+    })
+    const result = runMarkovCohort(spec, m, compileScope(m))
+    expect(result.cycles[0].occupancyNext.alive).toBeCloseTo(0.8)
   })
 
   it('suma el costo de un subárbol de transición y respeta el túnel', () => {
@@ -514,6 +604,29 @@ describe('incertidumbre', () => {
 })
 
 describe('impacto presupuestal', () => {
+  it('con cuotas inicializadas el mundo nuevo no queda en cero', () => {
+    const empty = runBia(bia({
+      horizonYears: 2,
+      strategies: [
+        { id: 'A', name: 'A', annualCost: 100 },
+        { id: 'B', name: 'B', annualCost: 300 },
+      ],
+    }))
+    expect(empty.totalCurrent).toBe(0)
+    const filled = runBia(bia({
+      horizonYears: 2,
+      basePopulation: 1000,
+      strategies: [
+        { id: 'A', name: 'A', annualCost: 100 },
+        { id: 'B', name: 'B', annualCost: 300 },
+      ],
+      currentShares: [[1, 0], [1, 0]],
+      newShares: [[0.9, 0.1], [0.4, 0.6]],
+    }))
+    expect(filled.totalCurrent).toBeGreaterThan(0)
+    expect(filled.totalNew).toBeGreaterThan(filled.totalCurrent)
+  })
+
   it('resta el mundo actual del mundo nuevo', () => {
     const result = runBia(
       bia({

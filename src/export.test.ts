@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { toCsv } from './export'
+import { toCsv, toXlsx } from './export'
 
 describe('csv', () => {
   it('escribe miles con punto y decimales con coma', () => {
@@ -13,5 +13,12 @@ describe('csv', () => {
   it('keeps a comma thousands separator in English', () => {
     const csv = toCsv([{ cost: 1234.5 }], 'en')
     expect(csv).toContain('1,234.5')
+  })
+
+  it('arma un xlsx con la firma ZIP', async () => {
+    const blob = toXlsx([{ estrategia: 'A', costo: 10 }])
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    expect(bytes[0]).toBe(0x50)
+    expect(bytes[1]).toBe(0x4b)
   })
 })

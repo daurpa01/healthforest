@@ -197,7 +197,7 @@ export function TreeCanvas({
       className="stage"
       ref={host}
       onPointerDown={(event) => {
-        if ((event.target as Element).closest('[data-hit], .node-menu')) return
+        if ((event.target as Element).closest('[data-hit], .node-menu, .canvas-tools, .calc-panel, .legend, .minimap, button, input, select, textarea, a')) return
         setMenu(null)
         setCalcId(null)
         pan.current = { px: event.clientX, py: event.clientY, x: cam.x, y: cam.y }
@@ -244,20 +244,30 @@ export function TreeCanvas({
                 <path d={path} fill="none" stroke={info?.dominated ? '#8d3b2c' : chosen ? graph.colors.optimal : graph.colors.line} strokeWidth={chosen ? 1.8 : 1.25} strokeDasharray={faded ? '5 4' : undefined} opacity={faded ? 0.75 : 1} />
                 <path d={path} fill="none" stroke="transparent" strokeWidth="14" data-hit="1" style={{ cursor: 'pointer' }} onClick={() => onSelectBranch(edge.id, edgeParent(layout, edge))} />
                 {graph.show.probability && edge.parentType === 'chance' && (
-                  <text x={mid.x} y={mid.y - 4} textAnchor="middle" fontSize={graph.fontSize - 2} fontFamily={graph.fontFamily} fill={selected ? graph.colors.optimal : graph.colors.text}>
+                  <text
+                    x={mid.x}
+                    y={mid.y - 4}
+                    textAnchor="middle"
+                    fontSize={graph.fontSize - 2}
+                    fontFamily={graph.fontFamily}
+                    fill={selected ? graph.colors.optimal : graph.colors.text}
+                    data-hit="1"
+                    style={{ cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted' }}
+                    onClick={() => onSelectBranch(edge.id, edgeParent(layout, edge))}
+                  >
                     {edge.branch.probability}
                   </text>
                 )}
                 {showRoll && info?.optimal && (
-                  <text x={mid.x} y={mid.y - 16} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.optimal}>Rama óptima</text>
+                  <text x={mid.x - 36} y={mid.y - 28} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.optimal}>Rama óptima</text>
                 )}
                 {showRoll && info?.dominated && (
-                  <text x={mid.x} y={mid.y - 16} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill="#8d3b2c">Dominada</text>
+                  <text x={mid.x - 36} y={mid.y - 28} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill="#8d3b2c">Dominada</text>
                 )}
                 {showRoll && info?.icer != null && (
-                  <text x={mid.x} y={mid.y + (sameName ? 14 : 26)} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.text}>RCEI {formatIcer(info.icer, symbol, decimals, lang)}</text>
+                  <text x={mid.x - 36} y={mid.y - 14} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.text}>RCEI {formatIcer(info.icer, symbol, decimals, lang)}</text>
                 )}
-                {graph.show.nodeNames && edge.branch.label && !sameName && (
+                {!showRoll && graph.show.nodeNames && edge.branch.label && !sameName && (
                   <text x={mid.x} y={mid.y + 12} textAnchor="middle" fontSize={graph.fontSize - 1} fontFamily={graph.fontFamily} fill={graph.colors.muted}>
                     {edge.branch.label}
                   </text>
@@ -306,20 +316,21 @@ export function TreeCanvas({
             if (!calc) return null
             return (
               <g key={`${item.node.id}-roll`} data-hit="1" onPointerDown={(event) => event.stopPropagation()}>
-                <text x={item.x + 22} y={item.y - 6} fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.text}>Costo esperado {formatMoney(calc.cost, symbol, decimals, lang)}</text>
-                <text x={item.x + 22} y={item.y + 8} fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.text}>Efecto esperado {formatNum(calc.effect, decimals, lang)}</text>
+                <text x={item.x} y={item.y + 28} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.text}>Costo esperado {formatMoney(calc.cost, symbol, decimals, lang)}</text>
+                <text x={item.x} y={item.y + 42} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.text}>Efecto esperado {formatNum(calc.effect, decimals, lang)}</text>
                 {calc.terminal && (
-                  <text x={item.x + 22} y={item.y + 22} fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.muted}>Probabilidad acumulada {formatNum(calc.pathProbability, 2, lang)}</text>
+                  <text x={item.x} y={item.y + 56} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.muted}>Probabilidad acumulada {formatNum(calc.pathProbability, 2, lang)}</text>
                 )}
                 {calc.decision && (
-                  <text x={item.x + 22} y={item.y + 22} fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.optimal}>RCEI {formatIcer(calc.icer, symbol, decimals, lang)}</text>
+                  <text x={item.x} y={item.y + 56} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill={graph.colors.optimal}>RCEI {formatIcer(calc.icer, symbol, decimals, lang)}</text>
                 )}
                 {calc.sumWarning && (
-                  <text x={item.x + 22} y={item.y + 36} fontSize="11" fontFamily={graph.fontFamily} fill="#8d3b2c">Las probabilidades no suman 1</text>
+                  <text x={item.x} y={item.y + 70} textAnchor="middle" fontSize="11" fontFamily={graph.fontFamily} fill="#8d3b2c">Las probabilidades no suman 1</text>
                 )}
                 <text
-                  x={item.x + 22}
-                  y={item.y + (calc.sumWarning ? 50 : 36)}
+                  x={item.x}
+                  y={item.y + (calc.sumWarning ? 84 : 70)}
+                  textAnchor="middle"
                   fontSize="11"
                   fontFamily={graph.fontFamily}
                   fill={graph.colors.optimal}
@@ -591,23 +602,28 @@ function Minimap({
   edgeStyle: 'curve' | 'orthogonal'
   onJump: (x: number, y: number) => void
 }) {
-  const scale = Math.min(160 / layout.width, 90 / layout.height)
+  const width = Math.max(layout.width, 1)
+  const height = Math.max(layout.height, 1)
+  const stroke = Math.max(width, height) / 90
   const vx = host ? -cam.x / cam.k : 0
   const vy = host ? -cam.y / cam.k : 0
   const vw = host ? host.clientWidth / cam.k : 100
   const vh = host ? host.clientHeight / cam.k : 100
   return (
-    <svg className="minimap" viewBox={`0 0 ${layout.width} ${layout.height}`} onClick={(event) => {
+    <svg className="minimap" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet" onClick={(event) => {
       const rect = event.currentTarget.getBoundingClientRect()
-      const wx = ((event.clientX - rect.left) / rect.width) * layout.width
-      const wy = ((event.clientY - rect.top) / rect.height) * layout.height
+      const wx = ((event.clientX - rect.left) / rect.width) * width
+      const wy = ((event.clientY - rect.top) / rect.height) * height
       if (!host) return
       onJump(host.clientWidth / 2 - wx * cam.k, host.clientHeight / 2 - wy * cam.k)
     }}>
       {layout.edges.map((edge) => (
-        <path key={edge.id} d={edgePath(edgeStyle, edge.x1, edge.y1, edge.x2, edge.y2)} fill="none" stroke="#8d8376" strokeWidth={1 / scale} />
+        <path key={edge.id} d={edgePath(edgeStyle, edge.x1, edge.y1, edge.x2, edge.y2)} fill="none" stroke="#5c6b80" strokeWidth={stroke} />
       ))}
-      <rect x={vx} y={vy} width={vw} height={vh} fill="rgba(181,129,26,0.12)" stroke="#b5811a" strokeWidth={1 / Math.max(scale, 0.2)} />
+      {layout.nodes.map((item) => (
+        <circle key={item.node.id} cx={item.x} cy={item.y} r={stroke * 1.6} fill="#206CEF" />
+      ))}
+      <rect x={vx} y={vy} width={vw} height={vh} fill="rgba(32,108,239,0.12)" stroke="#206CEF" strokeWidth={stroke} />
     </svg>
   )
 }

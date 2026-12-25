@@ -4,7 +4,7 @@ import arbol2 from '../../examples/arbol2.trex?raw'
 import { analyzeCea } from './cea'
 import { evaluate } from './expr'
 import { tornado } from './sensitivity'
-import { importTrex, translateTreeAgeFormula, trexNotes } from './trex'
+import { exportTrex, importTrex, translateTreeAgeFormula, trexNotes } from './trex'
 import { rollback } from './tree'
 
 const markovTrex = `<?xml version="1.0"?>
@@ -111,5 +111,71 @@ describe('importador TreeAge', () => {
     const price = bars.find((bar) => bar.variable === 'costo_vacuna_N1')
     expect(price?.swing).toBeCloseTo(8, 4)
     expect(bars.map((bar) => bar.variable)).toContain('rr_vacuna_N1')
+  })
+
+  it('importa lognormal, triangular, uniforme y Dirichlet sin convertirlas en normal(0,1)', () => {
+    const xml = `<?xml version="1.0"?><tree:Tree>
+      <Node NameID="raiz" NodeType="DecisionNode" Label="Decisión">
+        <Node NameID="a" NodeType="TerminalNode" Label="A"><Payoff Set="1" Value="10"/><Payoff Set="2" Value="1"/></Node>
+      </Node>
+      <Distribution NameID="costo" Type="Lognormal"><Parameter Name="mean" Value="2"/><Parameter Name="stddev" Value="0.3"/></Distribution>
+      <Distribution NameID="p" Type="Triangular"><Parameter Name="min" Value="0.1"/><Parameter Name="likeliest" Value="0.2"/><Parameter Name="max" Value="0.4"/></Distribution>
+      <Distribution NameID="u" Type="Uniform"><Parameter Name="min" Value="1"/><Parameter Name="max" Value="3"/></Distribution>
+      <Distribution NameID="mix" Type="Dirichlet"><Parameter Name="alpha1" Value="10"/><Parameter Name="alpha2" Value="20"/><Parameter Name="alpha3" Value="70"/></Distribution>
+      <Distribution NameID="rara" Type="Pearson"><Parameter Name="shape" Value="2"/></Distribution>
+      <PreferenceSet><Preference Name="willingnessToPay" Value="20000"/></PreferenceSet>
+    </tree:Tree>`
+    const model = importTrex(xml)
+    expect(model.variables.find((item) => item.name === 'costo')?.distribution).toMatchObject({ type: 'lognormal', args: ['2', '0.3'] })
+    expect(model.variables.find((item) => item.name === 'p')?.distribution?.type).toBe('triangular')
+    expect(model.variables.find((item) => item.name === 'u')?.distribution?.type).toBe('uniform')
+    expect(model.dirichlet[0]?.alphas).toEqual(['10', '20', '70'])
+    expect(model.variables.find((item) => item.name === 'rara')?.distribution).toBeUndefined()
+    expect(model.importNotes?.some((note) => note.includes('Pearson') || note.includes('rara'))).toBe(true)
+  })
+
+  it('lee _stage >= 40, descuento y columnas múltiples, y avisa si falta el umbral', () => {
+    const xml = `<?xml version="1.0"?><tree:Tree>
+      <Node NodeType="DecisionNode" NameID="Root">
+        <Node Label="Brazo" NodeType="MarkovNode">
+          <Node Label="vivo" NodeType="ChanceNode">
+            <Prob Value="1"/>
+            <MarkovData xsi:type="tree:MarkovNonAbsorbingStateData">
+              <StateReward Set="1"><Init Value="0"/><Incr Value="10"/><Final Value="0"/></StateReward>
+              <StateReward Set="2"><Init Value="0"/><Incr Value="1"/><Final Value="0"/></StateReward>
+              <StateReward Set="3"><Init Value="0"/><Incr Value="2"/><Final Value="0"/></StateReward>
+            </MarkovData>
+            <Node Label="sigue" NodeType="TerminalNode"><Prob Value="#"/><MarkovData MarkovJumpState="vivo"/></Node>
+          </Node>
+          <Termination Value="_stage &gt;= 40"/>
+        </Node>
+      </Node>
+      <Table NameID="vida" LookupMethod="Exact">
+        <Row Index="40" Values="0.01;0.02"/>
+        <Row Index="45" Values="0.03;0.04"/>
+      </Table>
+      <PreferenceSet>
+        <Preference Name="forPayoff1discountRate" Value="0.05"/>
+        <Preference Name="forPayoff2discountRate" Value="0.05"/>
+        <Preference Name="cycleLength" Value="1"/>
+        <Preference Name="startingAge" Value="40"/>
+      </PreferenceSet>
+    </tree:Tree>`
+    const model = importTrex(xml)
+    const markov = model.tree.branches[0].child.markov!
+    expect(markov.cycles).toBe(40)
+    expect(markov.discountRates.cost).toBeCloseTo(0.05)
+    expect(markov.startAge).toBe(40)
+    expect(model.tables[0].columns).toEqual(['index', 'value', 'value2'])
+    expect(model.tables[0].rows[1]).toEqual([45, 0.03, 0.04])
+    expect(model.payoffs.some((item) => item.id === 'payoff3')).toBe(true)
+    expect(model.importNotes?.some((note) => note.includes('umbral'))).toBe(true)
+  })
+
+  it('exporta un .trex que se puede volver a importar', () => {
+    const original = importTrex(arbol)
+    const again = importTrex(exportTrex(original))
+    expect(again.tree.branches.length).toBe(original.tree.branches.length)
+    expect(again.preferences.wtp).toBe(original.preferences.wtp)
   })
 })
